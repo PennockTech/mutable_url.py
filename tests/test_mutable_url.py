@@ -532,7 +532,7 @@ class TestQueryParams:
 
     def test_list_roundtrip(self):
         u = MutableURL("https://example.com/")
-        original: list[tuple[str, str | None]] = [("color", "red"), ("color", "blue"), ("flag", None), ("x", "")]
+        original = [("color", "red"), ("color", "blue"), ("flag", None), ("x", "")]
         u.query_params_list = original
         assert u.query_params_list == original
 

@@ -40,10 +40,14 @@ __credits__ = [
 
 import typing
 import urllib.parse
+from collections.abc import Mapping, Sequence
 
 QueryParamList  = list[tuple[str, str | None]]
 QueryParamDict  = dict[str, str | None]
 QueryParamMulti = dict[str, list[str | None]]
+
+QueryParamListInput = Sequence[tuple[str, str | None]]
+QueryParamDictInput = Mapping[str, str | None]
 
 __all__ = []
 
@@ -248,7 +252,7 @@ class _QueryParamView(dict):
         self._setter(self)
 
 
-def _encode_query_params(params: QueryParamList) -> str | None:
+def _encode_query_params(params: QueryParamListInput) -> str | None:
     """Encode a list of (key, value) pairs into a raw query string.
 
     Encoding uses ``urllib.parse.quote_plus``, which encodes spaces as ``+``
@@ -437,8 +441,8 @@ class MutableURL:
         password: str | None = None,
         path: str | None = None,
         query: str | None = None,
-        query_params: 'QueryParamDict | None' = None,
-        query_params_list: 'QueryParamList | None' = None,
+        query_params: 'QueryParamDictInput | None' = None,
+        query_params_list: 'QueryParamListInput | None' = None,
         fragment: str | None = None,
     ) -> 'MutableURL':
         """Construct a MutableURL directly from its component parts.
@@ -672,7 +676,7 @@ class MutableURL:
         """
         return _QueryParamView(self._set_query_params, dict(_parse_query_params(self._u.query)))
 
-    def _set_query_params(self, params: QueryParamDict) -> None:
+    def _set_query_params(self, params: QueryParamDictInput) -> None:
         self.query = _encode_query_params(list(params.items()))
 
     query_params = property(_get_query_params, _set_query_params)
@@ -691,7 +695,7 @@ class MutableURL:
         """
         return _parse_query_params(self._u.query)
 
-    def _set_query_params_list(self, params: QueryParamList) -> None:
+    def _set_query_params_list(self, params: QueryParamListInput) -> None:
         self.query = _encode_query_params(params)
 
     query_params_list = property(_get_query_params_list, _set_query_params_list)
