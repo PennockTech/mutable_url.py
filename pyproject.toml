@@ -1,6 +1,6 @@
 [project]
 name = "mutable-url"
-version = "1.0.1"
+version = "1.0.2"
 description = "MutableURL class for editing URLs"
 readme = "README.md"
 license = "ISC"
@@ -18,6 +18,12 @@ keywords = [
   "url", "mutability", "mutable"
 ]
 
+# Note: I reserve the right to bump requires-python minimum versions to drop
+# Python releases which are past EOL without a major or minor version bump of
+# this package.
+# I will bump the minimum version for the 'dev' group more freely and do not
+# guarantee to test back to the oldest versions, if doing so brings in
+# package releases with known security problems.
 requires-python = ">=3.10"
 dependencies = []
 
@@ -26,17 +32,29 @@ repository = "https://github.com/PennockTech/mutable_url.py"
 issues = "https://github.com/PennockTech/mutable_url.py/issues"
 
 [build-system]
-# uv 0.11.0 is out, nothing for us incompatible, extend range instead of forcing client upgrades
-# (although 0.11 is currently newer than our tool.uv.exclude-newer)
-requires=["uv_build>=0.10.0,<0.12"]
+# We do not need to maintain backwards compatibility here, as this is a
+# single-stage constraint affecting packaging by us, and does not transitively
+# impact our consumers.
+# So as long as the version of uv in uv.lock and the version specified in the
+# forge's CI workflows is compatible, we're good.
+#
+# This MUST support v0.13 or newer, to use pax format tar headers, for PyPI compatibility.
+requires=["uv_build>=0.14.0,<0.15"]
 build-backend = "uv_build"
 
+#If I need to bump to drop a near-EOL Python in order to pick
+# up security fixes for transitive dependencies, then I will do so too, but will
+# try to avoid that (and still will probably only bump the patch version here).
 [dependency-groups]
+test = [
+  "pytest",
+]
 dev = [
+  { include-group = "test" },
+
   "ruff",
   "ty",
 
-  "pytest",
   "tox",
   "tox-uv",
 ]
@@ -46,8 +64,18 @@ target-version = "py310"
 
 [tool.tox]
 requires = ["tox-uv>=1.25"]
-env_list = ["py310", "py311", "py312", "py313", "py314"]
+env_list = ["py310", "py311", "py312", "py313", "py314", "py315"]
+
+[tool.tox.env_run_base]
+runner = "uv-venv-lock-runner"
+dependency_groups = ["test"]
+commands = [["pytest"]]
 
 [tool.uv]
 # We don't have regular dependencies, and so this affects only the dev dependencies and shouldn't affect downstream users of the library.
 exclude-newer = "3 days"
+
+[tool.uv.dependency-groups]
+# The development tools need a newer Python than the library does: tox and filelock no longer
+# release for 3.10, which left an old, vulnerable filelock in uv.lock. tox still tests on 3.10.
+dev = { requires-python = ">=3.11" }
