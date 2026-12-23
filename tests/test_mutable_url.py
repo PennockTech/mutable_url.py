@@ -532,7 +532,7 @@ class TestQueryParams:
 
     def test_list_roundtrip(self):
         u = MutableURL("https://example.com/")
-        original = [("color", "red"), ("color", "blue"), ("flag", None), ("x", "")]
+        original: list[tuple[str, str | None]] = [("color", "red"), ("color", "blue"), ("flag", None), ("x", "")]
         u.query_params_list = original
         assert u.query_params_list == original
 
@@ -590,7 +590,7 @@ class TestQueryParams:
     def test_query_params_multi_has_no_setter(self):
         u = MutableURL("https://example.com/")
         with pytest.raises(AttributeError):
-            u.query_params_multi = {"k": ["v"]}  # type: ignore[misc]
+            u.query_params_multi = {"k": ["v"]}  # ty: ignore[invalid-assignment] -- because we're testing exactly that
 
 
 # ---------------------------------------------------------------------------
@@ -754,7 +754,14 @@ class TestFromParts:
 
     def test_eq_reflexive(self):
         u = MutableURL("https://example.com/path?q=1")
-        assert u == u
+        assert u == u  # noqa: PLR0124 -- deliberately testing reflexivity (vs test_eq_same_url)
+
+    def test_eq_same_url(self):
+        url = "https://example.com/path?q=1"
+        a = MutableURL(url)
+        b = MutableURL(url)
+        assert a is not b
+        assert a == b
 
     def test_eq_different_urls_not_equal(self):
         assert MutableURL("https://example.com/") != MutableURL("https://other.com/")

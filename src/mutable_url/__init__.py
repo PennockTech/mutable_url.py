@@ -287,7 +287,7 @@ class _URL:
     ``__str__`` always produces a valid ASCII URL.  MutableURL's ``hostname``
     property handles unicode ↔ IDNA conversion for human-facing access.
     """
-    __slots__ = ('scheme', 'auth', 'host', 'port', 'path', 'query', 'fragment')
+    __slots__ = ('scheme', 'auth', 'host', 'port', 'path', 'query', 'fragment')  # noqa: RUF023 -- the correct sort order here is the order they appear in a URL
 
     def __init__(self, scheme=None, auth=None, host=None, port=None,
                  path=None, query=None, fragment=None):
@@ -379,7 +379,7 @@ def _parse_url(u: str) -> _URL:
 # ---------------------------------------------------------------------------
 
 @export
-class MutableURL(object):
+class MutableURL:
     """Mutable URL object; every component field can be set.
 
     Optimised for fast lookup: every mutation of a base field reconstructs the
