@@ -12,7 +12,10 @@ name: Release PyPI mutable_url
 on:
   push:
     tags:
-      - "v*"
+      # Version tags; we reserve the right to extend the pattern (eg, CalVer/Datever).
+      # We don't even take the full range of SemVer, just a restricted subset (and no build tags).
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-rc[0-9]+"
   workflow_dispatch:
     inputs:
       tag:
@@ -89,6 +92,7 @@ jobs:
 
   build:
     name: Build release assets
+    needs: plan-release
 
     runs-on: ubuntu-slim
 
@@ -99,6 +103,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # For workflow_dispatch, the default would be the branch it was started from, not the tag.
+          ref: refs/tags/${{ needs.plan-release.outputs.release-tag }}
           persist-credentials: false
 
       - name: Install uv
@@ -132,8 +138,8 @@ jobs:
     needs: [plan-release, draft-release, build]
 
     permissions:
-      id-token: write # for Trusted Publishing
-      # future: attestations:write with GH attestations via actions/attest-build-provenance?
+      id-token: write # for Trusted Publishing, and to sign the PyPI attestations
+      # The PyPI attestations are independent of GitHub attestations, which we don't currently need.
 
     runs-on: ubuntu-slim
     environment: pypi
@@ -148,8 +154,12 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.14.0"
+          require-checksums: true
           # For a release workflow, we disable the cache, to avoid propagating a poisoned cache.
           enable-cache: false
+
+      - name: Generate PyPI PEP 740 attestations
+        uses: astral-sh/attest-action@feb3cb0c981e24ce823147a4d0027be06c8276d5 # v0.0.8
 
 # pinact can't handle @release/v1 so let's use 'uv publish' instead.
 #     - name: Publish package distributions to PyPI
