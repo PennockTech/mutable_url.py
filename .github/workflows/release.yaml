@@ -155,6 +155,15 @@ jobs:
         with:
           version: "0.14.0"
           require-checksums: true
+          # Ideally we would not need to manually specify a checksum, but uv 0.14.0 is newer than setup-uv 10.4.2,
+          # so we do.  We can get the checksum by verifying the github-attested binaries and then grabbing the checksum:
+          #     gh release download 0.14.0 -R astral-sh/uv -p 'uv-x86_64-unknown-linux-gnu.tar.gz'
+          #     gh attestation verify uv-x86_64-unknown-linux-gnu.tar.gz -R astral-sh/uv --signer-workflow astral-sh/uv/.github/workflows/release.yml
+          #     sha256sum uv-x86_64-unknown-linux-gnu.tar.gz
+          # for which on 2026-12-24 I saw that OIDC issuer <https://token.actions.githubusercontent.com> issued an attestation that both build and signer
+          # were repo `astral-sh/uv` workflow `.github/workflows/release.yml@refs/heads/main`.
+          checksum: "5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9"
+          #
           # For a release workflow, we disable the cache, to avoid propagating a poisoned cache.
           enable-cache: false
 
