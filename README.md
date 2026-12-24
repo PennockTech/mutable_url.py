@@ -68,6 +68,9 @@ internationalisation is in play:
  * `host`: the on-the-wire ASCII form (ACE), which is also what appears in the URL
  * `hostname`: the presentation-layer form, as UTF-8
 
+If the host is an IP address, then `host_ip` is that address as a string,
+without the square brackets which URLs put around IPv6; otherwise it is `None`.
+
 There are multiple accessors for query parameters handling:
  * `query_params`: a simple `dict` view which assumes keys are not repeated
  * `query_params_multi`: a dict where the value is a list of strings, one for
@@ -120,6 +123,42 @@ Under IDNA2008, `u.host` becomes `xn--strae-oqa.example` while `u.hostname` is `
 
 Modern browsers all use IDNA2008, so if you are working with internationalized
 hostnames at all, then you probably do want to inject the handling.
+
+
+## Security
+
+This is a URL manipulation library and does not make connections or establish
+policy itself.  At heart, we're a text manipulation library.  But we're a text
+manipulation library with a purpose, designed to make life easier for those
+handling URLs.
+
+Any time a hostname is transformed (IDNA) it can change identity in a manner
+which can interact poorly with hostname-based access control checks.  Think
+carefully about what you display and what you check.
+
+If you decide to resolve to IPs, use the `.host` attribute as the DNS or IP
+address to map into a set of IP addresses, and ensure that this checked set
+is also passed into the connection logic such that the same resolution is
+used.
+
+### Gotchas
+
+Assigning Unicode's non-ASCII "full-width" digits in IP-address form to be a
+hostname sounds iffy.  It is, and DNS specs don't like it, but browser specs
+support it.  Users relying upon input methods may not have a better choice.
+We do pass the input string into the IDNA layer and grab a resulting IP
+address out as such.
+
+Thus if you accept non-ASCII hostnames, to detect an IP address you need to
+actually let `MutableURL` process the input, and then use `.host_ip`.
+
+The `.host_ip` value is not normalized.  The same address can be written in
+more than one way, so if you want to compare it or use it as a lookup key, then
+normalize it first; for example, with Python's `ipaddress` module.
+
+A `.host_ip` of `None` does not mean that the host is safe.  Any hostname might
+resolve to an internal address, and some resolvers accept shorthand such as
+`127.1`, which we do not treat as an IP address.  Check the resolved addresses.
 
 
 ## AI Disclosures

@@ -433,7 +433,7 @@ class MutableURL:
         password   decoded plain-text; encodes on write, updates ``auth``
 
     Read-only computed fields (present in both conventions):
-        netloc, request_uri, url
+        netloc, request_uri, url, host_ip
 
     Query-parameter dict views (all decode via ``unquote_plus``):
         query_params        dict[str, str|None]       last-value-wins; writable
@@ -634,6 +634,27 @@ class MutableURL:
         self.host = _encode_host(value) if value is not None else None
 
     hostname = property(_get_hostname, _set_hostname)
+
+    @property
+    def host_ip(self) -> str | None:
+        """The IP address in ``host``, without IPv6 brackets, or None if not an IP.
+
+        The address is not normalized: one address can be written in several
+        ways, so normalize before comparing it or using it as a lookup key, for
+        example with ``str(ipaddress.ip_address(u.host_ip))``.
+
+        None does not mean that the host is safe to connect to: a name can
+        resolve to any address, and some resolvers accept shorthand such as
+        ``127.1``.
+        """
+        host = self._u.host
+        if not host or not _is_ip_literal(host):
+            return None
+        if not host.startswith('['):
+            return host
+        # Brackets alone do not make it an IPv6 address.
+        raw = host[1:-1]
+        return raw if _bracket_raw_ipv6(raw) == host else None
 
     def _get_username(self) -> str | None:
         """Percent-decoded username, or None if no userinfo is present."""
