@@ -42,6 +42,7 @@ __credits__ = [
 #                        username, password (percent-decoded, writable),
 #                        netloc, request_uri
 
+import ipaddress
 import typing
 import urllib.parse
 from collections.abc import Mapping, Sequence
@@ -90,18 +91,33 @@ def _decode_userinfo(raw: str) -> str:
 # ---------------------------------------------------------------------------
 
 def _is_ip_literal(host: str) -> bool:
-    """Return True for IPv6 bracket literals or bare IPv4 dotted-decimal."""
+    """Return True for IPv6 bracket literals or bare IPv4 dotted-decimal.
+
+    Only ASCII digits count: int() and str.isdigit() both accept other digits,
+    such as fullwidth forms, but a host using those still needs IDNA mapping.
+    """
     if not host:
         return False
     if host.startswith('['):        # IPv6: [::1]
         return True
     parts = host.rstrip('.').split('.')
-    if len(parts) == 4:
-        try:
-            return all(0 <= int(p) <= 255 for p in parts)
-        except ValueError:
-            pass
-    return False
+    return len(parts) == 4 and all(
+        p.isascii() and p.isdigit() and len(p) <= 3 and int(p) <= 255 for p in parts
+    )
+
+
+def _bracket_raw_ipv6(host: str | None) -> str | None:
+    """Wrap a bare IPv6 address in the brackets which a URL requires.
+
+    Anything which is not a valid bare IPv6 address passes through unchanged.
+    """
+    if not host or ':' not in host or host.startswith('['):
+        return host
+    try:
+        ipaddress.IPv6Address(host)
+    except ValueError:
+        return host
+    return f'[{host}]'
 
 
 def _default_encode_host(host: str) -> str:
@@ -308,6 +324,7 @@ class _URL:
     ``host`` stores the ASCII/punycode (ACE) form of the hostname so that
     ``__str__`` always produces a valid ASCII URL.  MutableURL's ``hostname``
     property handles unicode ↔ IDNA conversion for human-facing access.
+    A bare IPv6 address is stored wrapped in brackets.
     """
     __slots__ = ('scheme', 'auth', 'host', 'port', 'path', 'query', 'fragment')  # noqa: RUF023 -- the correct sort order here is the order they appear in a URL
 
@@ -315,7 +332,7 @@ class _URL:
                  path=None, query=None, fragment=None):
         self.scheme   = scheme   or None
         self.auth     = auth     or None
-        self.host     = host     or None
+        self.host     = _bracket_raw_ipv6(host) or None
         self.port     = int(port) if port is not None else None
         self.path     = path     or None
         self.query    = query    or None
@@ -432,6 +449,8 @@ class MutableURL:
         ``host``; reading ``hostname`` on that URL returns ``"münchen.de"``.
         Use ``host`` when you already have a correctly encoded ASCII hostname;
         use ``hostname`` for everything human-facing.
+        Assigning a bare IPv6 address to either adds the brackets which a URL
+        requires: ``"::1"`` is stored, and read back, as ``"[::1]"``.
 
     Relationship between ``auth``, ``username``, and ``password``:
         ``auth`` holds the raw percent-encoded userinfo string
@@ -475,6 +494,7 @@ class MutableURL:
                 as-is).  ``hostname`` accepts a unicode hostname and
                 IDNA-encodes it via the module-level hook (see
                 configure_idna()), exactly as the ``hostname`` setter does.
+                Either adds the brackets to a bare IPv6 address.
 
             auth / (username, password)
                 ``auth`` accepts a raw percent-encoded userinfo string such as
