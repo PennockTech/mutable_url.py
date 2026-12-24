@@ -26,6 +26,12 @@ uv add 'mutable-url[idna]'
 
 To use:
 
+<!-- invisible-code-block: python
+# sybil test setup
+def call_func_wanting_url(urlstr: str) -> None:
+    assert isinstance(urlstr, str)
+-->
+
 ```python
 from mutable_url import MutableURL
 
@@ -33,10 +39,13 @@ u = MutableURL('http://www.example.org/hum')
 u.scheme = 'https'
 
 print(u)
+assert str(u) == 'https://www.example.org/hum'
 call_func_wanting_url(u.url)
 
 u2 = MutableURL.from_parts(scheme='https', host='www.example.com',
                            query_params={'foo': 'bar', 'baz': '3'})
+print(u2)
+assert str(u2) == 'https://www.example.com?foo=bar&baz=3'
 ```
 
 The `from_parts` class-method constructor requires keyword invocation.  You
@@ -95,6 +104,10 @@ mutable_url.configure_idna(
 
 u = MutableURL('https://straße.example/Haus42')
 print(u, u.host, u.hostname, sep='\n')
+
+assert str(u) == 'https://xn--strae-oqa.example/Haus42'
+assert u.host == 'xn--strae-oqa.example'
+assert u.hostname == 'straße.example'
 ```
 
 Under IDNA2003, both `u.host` and `u.hostname` become `strasse.example`.

@@ -50,14 +50,16 @@ build-backend = "uv_build"
 # try to avoid that (and still will probably only bump the patch version here).
 [dependency-groups]
 test = [
+  "idna>=3",
   "pytest",
+  "sybil[pytest]>=10.2.0; python_version >= '3.11'",
 ]
 dev = [
   { include-group = "test" },
-
+  # Linters and LSP support:
   "ruff",
   "ty",
-
+  # Testing
   "tox",
   "tox-uv",
 ]

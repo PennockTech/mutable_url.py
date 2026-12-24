@@ -14,12 +14,16 @@ needed for some newer TLDs and stricter validity rules - call
 configure_idna() with encode/decode callables backed by the third-party
 'idna' package (pip install idna).  Example:
 
+.. code-block:: python
+
    import idna
    import mutable_url
    mutable_url.configure_idna(
        encode=lambda h: idna.encode(h, uts46=True).decode('ascii'),
        decode=idna.decode,
    )
+
+   u = MutableURL('https://straße.example')
 
 The module never imports 'idna' itself; configure_idna() is the sole
 injection point for that dependency.

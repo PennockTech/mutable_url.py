@@ -88,14 +88,18 @@ idna = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "idna", marker = "python_full_version >= '3.11'" },
     { name = "pytest", marker = "python_full_version >= '3.11'" },
     { name = "ruff", marker = "python_full_version >= '3.11'" },
+    { name = "sybil", extra = ["pytest"], marker = "python_full_version >= '3.11'" },
     { name = "tox", marker = "python_full_version >= '3.11'" },
     { name = "tox-uv", marker = "python_full_version >= '3.11'" },
     { name = "ty", marker = "python_full_version >= '3.11'" },
 ]
 test = [
+    { name = "idna" },
     { name = "pytest" },
+    { name = "sybil", extra = ["pytest"], marker = "python_full_version >= '3.11'" },
 ]
 
 [package.group-requires-python]
@@ -107,13 +111,19 @@ provides-extras = ["idna"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "idna", marker = "python_full_version >= '3.11'", specifier = ">=3" },
     { name = "pytest", marker = "python_full_version >= '3.11'" },
     { name = "ruff", marker = "python_full_version >= '3.11'" },
+    { name = "sybil", extras = ["pytest"], marker = "python_full_version >= '3.11'", specifier = ">=10.2.0" },
     { name = "tox", marker = "python_full_version >= '3.11'" },
     { name = "tox-uv", marker = "python_full_version >= '3.11'" },
     { name = "ty", marker = "python_full_version >= '3.11'" },
 ]
-test = [{ name = "pytest" }]
+test = [
+    { name = "idna", specifier = ">=3" },
+    { name = "pytest" },
+    { name = "sybil", extras = ["pytest"], marker = "python_full_version >= '3.11'", specifier = ">=10.2.0" },
+]
 
 [[package]]
 name = "packaging"
@@ -216,6 +226,20 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/68/99/0965ccbdb7243221b33c89b9a7a4fbe58b3097794eeef86bd38afd405b47/ruff-0.17.8-py3-none-win32.whl", hash = "sha256:50575bffb2dca4d030675804713f9530aa96d5051af66311d42e5d791c80fdbe", size = 10031236, upload-time = "2026-12-17T17:07:16.763Z" },
     { url = "https://files.pythonhosted.org/packages/78/5d/dea1523ad4c93242561f12253f1abf8007da8f065670190e1262fc6144a5/ruff-0.17.8-py3-none-win_amd64.whl", hash = "sha256:8113402adfdac5d658656755bc8c56f457d28a9396aa6668c97d14df7f6a46d2", size = 10492674, upload-time = "2026-12-17T17:07:19.532Z" },
     { url = "https://files.pythonhosted.org/packages/e8/96/70da578a24876784bc3f79f4b7a1fa1b62e223d5583df41edd8794b23929/ruff-0.17.8-py3-none-win_arm64.whl", hash = "sha256:905fbc444636ab1625d9344b7a73053224a1012d18341d589cdce69b8f924c04", size = 9975276, upload-time = "2026-12-17T17:07:22.226Z" },
+]
+
+[[package]]
+name = "sybil"
+version = "10.2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/70/8a/0be1965fde349571cd31b4e9c993f9716bd9d2ff9827fed5ee780de392bd/sybil-10.2.0.tar.gz", hash = "sha256:b2a41dd63aad5f6a348d95b1e957361df2bd0f5d88db071b14854411cb4cdecd", size = 86597, upload-time = "2026-11-22T15:19:22.706Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/0f/9d/3acf537c2bcb5a5e3ade95f9645439eeb1c26435e766c6ad65a87c500f5f/sybil-10.2.0-py3-none-any.whl", hash = "sha256:21d1d3ca56f40bac5d05cf6d7719a53b8ee8265c13cc151014ea4cf296d7abe5", size = 41512, upload-time = "2026-11-22T15:19:21.594Z" },
+]
+
+[package.optional-dependencies]
+pytest = [
+    { name = "pytest" },
 ]
 
 [[package]]
