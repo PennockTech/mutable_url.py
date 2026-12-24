@@ -429,6 +429,70 @@ class TestHostIP:
 
 
 # ---------------------------------------------------------------------------
+# is_valid_dns
+# ---------------------------------------------------------------------------
+
+class TestIsValidDNS:
+
+    @pytest.mark.parametrize("host", [
+        "example.com",
+        "EXAMPLE.com",
+        "example.com.",
+        "localhost",
+        "münchen.de",
+        "xn--mnchen-3ya.de",
+        "_dmarc.example.com",
+        "a_b.example",
+        "3com.example",
+        "1.2.0.192.in-addr.arpa",
+        "a" * 63 + ".example",
+        ".".join(["a" * 63] * 3 + ["b" * 61]),          # 253 characters
+        ".".join(["a" * 63] * 3 + ["b" * 61]) + ".",
+    ])
+    def test_valid(self, host):
+        assert MutableURL.from_parts(host=host).is_valid_dns is True
+
+    @pytest.mark.parametrize("host", [
+        None,
+        "",
+        ".",
+        "a..b",
+        ".example.com",
+        "example.com..",
+        "a" * 64 + ".example",
+        ".".join(["a" * 63] * 3 + ["b" * 62]),          # 254 characters
+        "ü" * 50 + "." + ".".join(["a" * 63] * 3 + ["b" * 8]),  # 251, but 257 encoded
+        "foo%20bar",
+        "foo!bar",
+        "foo bar",
+        "example.com\n",
+        "example.com:80",
+        "-a.example",
+        "a-.example",
+        "192.0.2.1",
+        "192.0.2.1.",
+        "192.0.2.256",
+        "127.1",
+        "2130706433",
+        "::1",
+        "[2001:db8::1]",
+        "[v1.a:b]",
+    ])
+    def test_invalid(self, host):
+        assert MutableURL.from_parts(host=host).is_valid_dns is False
+
+    def test_follows_mutation(self):
+        u = MutableURL("https://example.com/")
+        assert u.is_valid_dns
+        u.host = "a..b"
+        assert not u.is_valid_dns
+
+    def test_read_only(self):
+        with pytest.raises(AttributeError):
+            MutableURL("https://example.com/").is_valid_dns = True  # ty: ignore[invalid-assignment] -- because we're testing exactly that
+
+
+# ---------------------------------------------------------------------------
 # configure_idna() hook
 # ---------------------------------------------------------------------------
 

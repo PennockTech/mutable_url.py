@@ -43,6 +43,7 @@ __credits__ = [
 #                        netloc, request_uri
 
 import ipaddress
+import re
 import typing
 import urllib.parse
 from collections.abc import Mapping, Sequence
@@ -118,6 +119,21 @@ def _bracket_raw_ipv6(host: str | None) -> str | None:
     except ValueError:
         return host
     return f'[{host}]'
+
+
+# One label of a DNS name: letters, digits, hyphens and underscores, up to 63 of
+# them, without a hyphen at either end.
+_DNS_LABEL = re.compile(r'(?!-)[A-Za-z0-9_-]{1,63}(?<!-)')
+
+
+def _is_dns_name(host: str) -> bool:
+    """Return True if an encoded host is syntactically usable as a DNS name."""
+    name = host.removesuffix('.')       # fully-qualified form, "example.com."
+    if len(name) > 253:
+        return False
+    labels = name.split('.')
+    # No TLD is all digits; such a host is an IPv4 address, or an attempt at one.
+    return all(map(_DNS_LABEL.fullmatch, labels)) and not labels[-1].isdigit()
 
 
 def _default_encode_host(host: str) -> str:
@@ -443,7 +459,7 @@ class MutableURL:
         password   decoded plain-text; encodes on write, updates ``auth``
 
     Read-only computed fields (present in both conventions):
-        netloc, request_uri, url, host_ip
+        netloc, request_uri, url, host_ip, is_valid_dns
 
     Query-parameter dict views (all decode via ``unquote_plus``):
         query_params        dict[str, str|None]       last-value-wins; writable
@@ -461,7 +477,8 @@ class MutableURL:
         ``hostname`` returns ``"münchen.de"``.
         A non-ASCII name which cannot be encoded raises ValueError, whether
         assigned or in a URL being parsed; a failed assignment leaves the URL
-        unchanged.  ASCII names are stored as given, without validation.
+        unchanged.  ASCII names are stored as given, without validation, since
+        not every URI names a DNS host; see ``is_valid_dns`` to check.
         Assigning a bare IPv6 address to either adds the brackets which a URL
         requires: ``"::1"`` is stored, and read back, as ``"[::1]"``.
 
@@ -666,6 +683,23 @@ class MutableURL:
         # Brackets alone do not make it an IPv6 address.
         raw = host[1:-1]
         return raw if _bracket_raw_ipv6(raw) == host else None
+
+    @property
+    def is_valid_dns(self) -> bool:
+        """Whether ``host`` is well-formed as a DNS name.
+
+        This checks syntax only: nothing is looked up.  It is False if there is
+        no host, if the host is an IP address (see ``host_ip``) or ends in an
+        all-digit label as those do, if a label is empty, longer than 63
+        characters, or starts or ends with a hyphen, if the name is longer than
+        253 characters, or if it has anything other than letters, digits,
+        hyphens and underscores.
+
+        Underscores are not allowed in strict hostnames, but DNS has them in
+        names such as ``_dmarc.example.com``.  One trailing dot is allowed.
+        """
+        host = self._u.host
+        return host is not None and _is_dns_name(host)
 
     def _get_username(self) -> str | None:
         """Percent-decoded username, or None if no userinfo is present."""

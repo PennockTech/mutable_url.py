@@ -75,6 +75,18 @@ as you do when parsing a URL with such a host.
 If the host is an IP address, then `host_ip` is that address as a string,
 without the square brackets which URLs put around IPv6; otherwise it is `None`.
 
+ASCII hosts are stored as given, because not every URI refers to a host in DNS.
+Use `is_valid_dns` to check whether the host is well-formed as a DNS name.  It's
+false for an IP address, or when there is no host.  Underscores are accepted.
+
+```python
+from mutable_url import MutableURL
+
+assert MutableURL('https://_dmarc.example.com/').is_valid_dns
+assert not MutableURL('https://a..b/').is_valid_dns
+assert not MutableURL('https://192.0.2.1/').is_valid_dns
+```
+
 There are multiple accessors for query parameters handling:
  * `query_params`: a simple `dict` view which assumes keys are not repeated
  * `query_params_multi`: a dict where the value is a list of strings, one for
