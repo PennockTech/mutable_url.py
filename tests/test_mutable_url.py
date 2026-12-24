@@ -924,6 +924,14 @@ class TestFromParts:
         u = MutableURL.from_parts()
         assert str(u) == ""
 
+    def test_no_arguments_is_an_empty_url(self):
+        u = MutableURL()
+        assert str(u) == ""
+        assert u == MutableURL("") == MutableURL.from_parts()
+        u.scheme = "https"
+        u.host = "example.com"
+        assert str(u) == "https://example.com"
+
     def test_result_is_mutable(self):
         u = MutableURL.from_parts(scheme="https", host="example.com", path="/")
         u.port = 8080

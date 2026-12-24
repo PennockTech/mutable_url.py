@@ -49,8 +49,8 @@ assert str(u2) == 'https://www.example.com?foo=bar&baz=3'
 ```
 
 The `from_parts` class-method constructor requires keyword invocation.  You
-can start with an empty URL.  There is no default scheme.  At present, the
-query_params values must be strings.
+can start with an empty URL, `MutableURL()`.  There is no default scheme.  At
+present, the query_params values must be strings.
 
 A `MutableURL` can be reconstructed into a string form via `str()` or by using
 the `.url` property (which just does that for you). This is the most stable

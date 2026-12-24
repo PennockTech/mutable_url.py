@@ -3,7 +3,7 @@
 """mutable_url library
 
 Provides the MutableURL class for URL manipulation tasks.
- - regular constructor takes a string URL
+ - regular constructor takes a string URL, or nothing for an empty URL
  - from_parts constructor takes named parameters to set via fields
    - MutableURL('https://www.spodhuis.org')
    - MutableURL.from_parts(host='www.spodhuis.org', scheme='https')
@@ -492,7 +492,7 @@ class MutableURL:
 
     _FIELDS = ('scheme', 'auth', 'host', 'port', 'path', 'query', 'fragment')
 
-    def __init__(self, u: str):
+    def __init__(self, u: str = ''):
         self._u = _parse_url(u)
 
     @classmethod
