@@ -110,6 +110,11 @@ assert u.host == 'xn--strae-oqa.example'
 assert u.hostname == 'straße.example'
 ```
 
+The hooks are only called for hostnames which need converting, so they do not
+need to handle IP addresses, plain ASCII hostnames, or URLs without a host.
+Exceptions from a hook propagate to your code: with the above, a hostname which
+is not valid in IDNA2008 will raise `idna.IDNAError`.
+
 Under IDNA2003, both `u.host` and `u.hostname` become `strasse.example`.
 Under IDNA2008, `u.host` becomes `xn--strae-oqa.example` while `u.hostname` is `straße.example`.
 

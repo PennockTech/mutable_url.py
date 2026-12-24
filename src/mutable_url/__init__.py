@@ -104,100 +104,114 @@ def _is_ip_literal(host: str) -> bool:
     return False
 
 
-def _default_encode_host(host: str | None) -> str | None:
-    """Encode a (possibly unicode) hostname to ASCII-Compatible Encoding.
+def _default_encode_host(host: str) -> str:
+    """Encode a unicode hostname to ASCII-Compatible Encoding.
 
-    Pure-ASCII hostnames and IP literals pass through unchanged.  Encoding
-    failures fall back to the original string so that already-encoded or
-    otherwise non-encodable hosts are not silently lost.
+    Encoding failures fall back to the original string so that otherwise
+    non-encodable hosts are not silently lost.
 
     Uses IDNA2003 (Python stdlib 'idna' codec).  Replace via configure_idna()
     if you need IDNA2008.
     """
-    if not host or _is_ip_literal(host):
-        return host
-    try:
-        host.encode('ascii')
-        return host                 # already ASCII — nothing to do
-    except UnicodeEncodeError:
-        pass
     try:
         return host.encode('idna').decode('ascii')
-    except (UnicodeError, UnicodeDecodeError):
+    except UnicodeError:
         return host                 # best-effort fallback
 
 
-def _default_decode_host(host: str | None) -> str | None:
+def _default_decode_host(host: str) -> str:
     """Decode a punycode / ACE hostname to its unicode form.
 
-    Pure-unicode or non-punycode labels pass through unchanged.  IP literals
-    are returned as-is.
+    Decoding failures fall back to the original string.
 
     Uses IDNA2003 (Python stdlib 'idna' codec).  Replace via configure_idna()
     if you need IDNA2008.
     """
-    if not host or _is_ip_literal(host):
-        return host
     try:
         return host.encode('ascii').decode('idna')
-    except (UnicodeError, UnicodeDecodeError):
+    except UnicodeError:
         return host
 
 
 # ---------------------------------------------------------------------------
 # Module-level IDNA dispatch hooks
 #
-# All internal code calls _encode_host / _decode_host rather than the
-# _default_* functions directly, so that configure_idna() takes effect
-# everywhere without callers needing to do anything.
+# All internal code calls _encode_host / _decode_host, never the hooks
+# directly, so that configure_idna() takes effect everywhere and so that the
+# hooks only ever see hostnames which need converting.  Deciding that is our
+# job, not the job of whoever supplies the hooks.
 # ---------------------------------------------------------------------------
 
-_encode_host = _default_encode_host
-_decode_host = _default_decode_host
+_idna_encode_hook: 'typing.Callable[[str], str]' = _default_encode_host
+_idna_decode_hook: 'typing.Callable[[str], str]' = _default_decode_host
+
+
+def _encode_host(host: str | None) -> str | None:
+    """Encode a host for storage, via the hook if it is not already ASCII.
+
+    None, the empty string, IP literals and pure-ASCII hostnames (which
+    includes those already in ACE form) pass through unchanged.
+    """
+    if not host or host.isascii() or _is_ip_literal(host):
+        return host
+    return _idna_encode_hook(host)
+
+
+def _decode_host(host: str | None) -> str | None:
+    """Decode a stored host for presentation, via the hook if it has ACE labels.
+
+    None, the empty string, IP literals and hostnames without any ``xn--``
+    label pass through unchanged.
+    """
+    if not host or _is_ip_literal(host):
+        return host
+    if not any(label.startswith('xn--') for label in host.lower().split('.')):
+        return host
+    return _idna_decode_hook(host)
 
 
 @export
 def configure_idna(
     *,
-    encode: 'typing.Callable[[str | None], str | None]',
-    decode: 'typing.Callable[[str | None], str | None]',
+    encode: 'typing.Callable[[str], str]',
+    decode: 'typing.Callable[[str], str]',
 ) -> None:
     """Replace the module-level IDNA encode/decode hooks.
 
-    Both callables receive a hostname string (or None) and must return a
-    hostname string (or None).  They are responsible for handling IP literals
-    and None themselves, or they may delegate to _is_ip_literal() for that
-    guard.
+    Each hook takes a hostname string and returns a hostname string:
 
-    Typical usage with the 'idna' package (IDNA2008):
+    - ``encode`` is given a hostname containing non-ASCII characters, and
+      returns the ASCII (ACE) form.
+    - ``decode`` is given a hostname with at least one ``xn--`` label, and
+      returns the unicode form.
+
+    The hooks are only called when there is something to convert.  They never
+    see None, an empty string, an IP address, or a plain ASCII hostname, so
+    they do not need to guard against those.
+
+    Usage with the 'idna' package (IDNA2008):
+
+    .. code-block:: python
 
         import idna
         import mutable_url
 
-        def _enc(host):
-            if host is None or mutable_url._is_ip_literal(host):
-                return host
-            try:
-                return idna.encode(host, uts46=True).decode('ascii')
-            except idna.core.InvalidCodepoint:
-                return host  # or raise, depending on your policy
+        mutable_url.configure_idna(
+            encode=lambda h: idna.encode(h, uts46=True).decode('ascii'),
+            decode=idna.decode,
+        )
 
-        def _dec(host):
-            if host is None or mutable_url._is_ip_literal(host):
-                return host
-            try:
-                return idna.decode(host)
-            except (idna.core.InvalidCodepoint, UnicodeError):
-                return host
-
-        mutable_url.configure_idna(encode=_enc, decode=_dec)
+    An exception raised by a hook propagates to whoever is parsing the URL, or
+    using ``hostname``.  If you would rather keep the unconverted hostname, as
+    the default hooks do, then catch the exception in your hook and return the
+    hostname which you were given.
 
     This function is the *only* place where an IDNA2008 dependency is wired
     in; the module itself never imports 'idna'.
     """
-    global _encode_host, _decode_host
-    _encode_host = encode
-    _decode_host = decode
+    global _idna_encode_hook, _idna_decode_hook
+    _idna_encode_hook = encode
+    _idna_decode_hook = decode
 
 
 # ---------------------------------------------------------------------------
@@ -587,14 +601,14 @@ class MutableURL:
     def _get_hostname(self) -> str | None:
         """Unicode (IDNA-decoded) hostname; passes through IP literals unchanged.
 
-        Decodes via the module-level _decode_host hook; see configure_idna().
+        Decodes via the module-level decode hook; see configure_idna().
         """
         return _decode_host(self._u.host)
 
     def _set_hostname(self, value: str | None) -> None:
         """Set hostname from a unicode or ACE string; IDNA-encodes before storage.
 
-        Encodes via the module-level _encode_host hook; see configure_idna().
+        Encodes via the module-level encode hook; see configure_idna().
         Assigning None clears the host entirely.
         """
         self.host = _encode_host(value) if value is not None else None
