@@ -329,6 +329,64 @@ class TestHostnameIDNA2003:
 
 
 # ---------------------------------------------------------------------------
+# host_ip
+# ---------------------------------------------------------------------------
+
+class TestHostIP:
+
+    @pytest.mark.parametrize("url, expected", [
+        ("https://192.0.2.1/",                "192.0.2.1"),
+        ("https://user:pw@192.0.2.1:8080/",   "192.0.2.1"),
+        ("https://[::1]/",                    "::1"),
+        ("https://[2001:db8::1]:8080/",       "2001:db8::1"),
+        ("https://[::ffff:192.0.2.1]/",       "::ffff:192.0.2.1"),
+        ("https://[fe80::1%eth0]/",           "fe80::1%eth0"),
+        # mapped to ASCII digits by the IDNA codec
+        ("https://\uff11\uff19\uff12.0.2.1/", "192.0.2.1"),
+    ])
+    def test_ip_address(self, url, expected):
+        assert MutableURL(url).host_ip == expected
+
+    @pytest.mark.parametrize("url", [
+        "https://example.com/",
+        "https://münchen.de/",
+        "https://192.0.2.1.example.com/",
+        "https://192.0.2.256/",
+        "https://[v1.a:b]/",            # RFC 3986 IPvFuture: bracketed, not IPv6
+        # shorthand which some resolvers accept, but which is not an IP address
+        "https://127.1/",
+        "https://2130706433/",
+        "https://0x7f.0.0.1/",
+        "/just/path",
+        "",
+    ])
+    def test_not_an_ip_address(self, url):
+        assert MutableURL(url).host_ip is None
+
+    @pytest.mark.parametrize("host, expected", [
+        ("[2001:DB8:0:0::1]",  "2001:DB8:0:0::1"),
+        ("010.0.0.1",          "010.0.0.1"),
+    ])
+    def test_not_normalized(self, host, expected):
+        assert MutableURL.from_parts(host=host).host_ip == expected
+
+    @pytest.mark.parametrize("host", ["[", "[]", "[::1", "[::g]", "[example.com]"])
+    def test_malformed_brackets(self, host):
+        assert MutableURL.from_parts(host=host).host_ip is None
+
+    def test_follows_mutation(self):
+        u = MutableURL("https://example.com/")
+        u.hostname = "::1"
+        assert u.host_ip == "::1"
+        u.hostname = "example.com"
+        assert u.host_ip is None
+
+    def test_read_only(self):
+        with pytest.raises(AttributeError):
+            MutableURL("https://example.com/").host_ip = "192.0.2.1"  # ty: ignore[invalid-assignment] -- because we're testing exactly that
+
+
+# ---------------------------------------------------------------------------
 # configure_idna() hook
 # ---------------------------------------------------------------------------
 
