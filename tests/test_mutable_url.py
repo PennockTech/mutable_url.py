@@ -340,30 +340,116 @@ class TestConfigureIdna:
         u.hostname = "münchen.de"
         assert u.host == "xn--mnchen-3ya.de"
 
+    # --- Hooks are only called when there is something to convert ---
+    #
+    # Guarding against hosts which are not IDNs is the library's job, so that
+    # callers can supply a bare codec.  These hooks fail if called at all.
+
+    @pytest.fixture
+    def forbidden_hooks(self):
+        def forbidden(host):
+            raise AssertionError(f"IDNA hook called for {host!r}")
+
+        mutable_url.configure_idna(encode=forbidden, decode=forbidden)
+
+    @pytest.mark.parametrize("url, expected_host", [
+        ("https://192.0.2.1/",             "192.0.2.1"),
+        ("https://192.0.2.1:8080/",        "192.0.2.1"),
+        ("https://[::1]/",                 "[::1]"),
+        ("https://[2001:db8::1]:8080/x",   "[2001:db8::1]"),
+        ("https://[::ffff:192.0.2.1]/",    "[::ffff:192.0.2.1]"),
+        ("https://www.example.com/",       "www.example.com"),
+        ("https://_dmarc.a_b.example/",    "_dmarc.a_b.example"),
+        ("/just/path",                     None),
+        ("mailto:user@example.com",        None),
+        ("",                               None),
+    ])
+    def test_hooks_not_called_when_parsing(self, forbidden_hooks, url, expected_host):
+        u = MutableURL(url)
+        assert u.host == expected_host
+        assert u.hostname == expected_host
+        assert str(u) == url
+
+    @pytest.mark.parametrize("host", [
+        "192.0.2.1",
+        "[::1]",
+        "[2001:db8::1]",
+        "www.example.com",
+        "a_b.example",
+        "",
+        None,
+    ])
+    def test_hooks_not_called_via_hostname(self, forbidden_hooks, host):
+        expected = host or None     # an empty host is stored as None
+        u = MutableURL("https://placeholder.example/")
+        u.hostname = host
+        assert u.host == expected
+        assert u.hostname == expected
+
+        u2 = MutableURL.from_parts(scheme="https", hostname=host)
+        assert u2.host == expected
+        assert u2.hostname == expected
+
+    def test_encode_hook_not_called_for_already_encoded(self):
+        def forbidden(host):
+            raise AssertionError(f"encode hook called for {host!r}")
+
+        mutable_url.configure_idna(encode=forbidden, decode=lambda h: "decoded.example")
+        u = MutableURL("https://xn--mnchen-3ya.de/")
+        assert u.host == "xn--mnchen-3ya.de"
+        assert u.hostname == "decoded.example"
+
+    @pytest.mark.parametrize("ace_host", [
+        "xn--mnchen-3ya.de",
+        "www.xn--mnchen-3ya.de",
+        "XN--mnchen-3ya.de",
+    ])
+    def test_decode_hook_called_for_any_ace_label(self, ace_host):
+        mutable_url.configure_idna(encode=lambda h: h, decode=lambda h: "decoded.example")
+        assert MutableURL.from_parts(host=ace_host).hostname == "decoded.example"
+
+    def test_hook_errors_propagate(self):
+        """What to do about an unconvertible hostname is the hook's decision."""
+        def refuse(host):
+            raise UnicodeError(f"refused {host}")
+
+        mutable_url.configure_idna(encode=refuse, decode=refuse)
+        with pytest.raises(UnicodeError, match="refused"):
+            MutableURL("https://münchen.de/")
+        u = MutableURL("https://xn--mnchen-3ya.de/")
+        with pytest.raises(UnicodeError, match="refused"):
+            _ = u.hostname
+
     # --- IDNA2008 via the real 'idna' package (skipped if not installed) ---
 
     @pytest.fixture
     def idna2008_hooks(self):
+        """The hooks exactly as documented for callers, with no guards."""
         idna = pytest.importorskip("idna")
-
-        def enc(host):
-            if host is None or mutable_url._is_ip_literal(host):
-                return host
-            try:
-                return idna.encode(host).decode('ascii')  # returns ACE by default
-            except (idna.IDNAError, UnicodeError):
-                return host
-
-        def dec(host):
-            if host is None or mutable_url._is_ip_literal(host):
-                return host
-            try:
-                return idna.decode(host)
-            except (idna.IDNAError, UnicodeError):
-                return host
-
-        mutable_url.configure_idna(encode=enc, decode=dec)
+        mutable_url.configure_idna(
+            encode=lambda h: idna.encode(h, uts46=True).decode('ascii'),
+            decode=idna.decode,
+        )
         yield idna
+
+    @pytest.mark.parametrize("url, host, hostname", [
+        ("https://straße.example/x",   "xn--strae-oqa.example",  "straße.example"),
+        ("https://Straße.example/x",   "xn--strae-oqa.example",  "straße.example"),
+        ("https://192.0.2.1/x",        "192.0.2.1",              "192.0.2.1"),
+        ("https://[2001:db8::1]/x",    "[2001:db8::1]",          "[2001:db8::1]"),
+        ("https://a_b.example/x",      "a_b.example",            "a_b.example"),
+        ("/x",                         None,                     None),
+        ("",                           None,                     None),
+    ])
+    def test_idna2008_documented_hooks(self, idna2008_hooks, url, host, hostname):
+        u = MutableURL(url)
+        assert u.host == host
+        assert u.hostname == hostname
+
+    def test_idna2008_hostname_setter_maps_case(self, idna2008_hooks):
+        u = MutableURL("https://example.com/")
+        u.hostname = "Straße.example"
+        assert u.host == "xn--strae-oqa.example"
 
     def test_sharp_s_idna2008_preserves_as_punycode(self, idna2008_hooks):
         u = MutableURL("https://example.com/")
@@ -385,11 +471,26 @@ class TestConfigureIdna:
         assert ace_2008 == "xn--fa-hia.de"
         assert ace_2003 != ace_2008
 
+    def test_emoji_domain_idna2008_rejected(self, idna2008_hooks):
+        """IDNA2008 expressly prohibits emoji; the codec's error reaches the caller."""
+        u = MutableURL("https://example.com/")
+        with pytest.raises(idna2008_hooks.IDNAError):
+            u.hostname = "☃.com"
+        assert u.host == "example.com"
+
     def test_emoji_domain_idna2008_fallback(self, idna2008_hooks):
-        """IDNA2008 expressly prohibits emoji; hook falls back to original."""
+        """A hook can choose to fall back to the original instead of raising."""
+        def lenient(host):
+            try:
+                return idna2008_hooks.encode(host, uts46=True).decode('ascii')
+            except idna2008_hooks.IDNAError:
+                return host
+
+        mutable_url.configure_idna(encode=lenient, decode=idna2008_hooks.decode)
         u = MutableURL("https://example.com/")
         u.hostname = "☃.com"
         assert u.host == "☃.com"
+        assert u.hostname == "☃.com"
 
     def test_emoji_domain_idna2003_encodes_snowman(self):
         """stdlib IDNA2003 is more permissive than IDNA2008: encodes the snowman."""
