@@ -17,8 +17,8 @@ configure_idna() with encode/decode callables backed by the third-party
    import idna
    import mutable_url
    mutable_url.configure_idna(
-       encode=lambda h: idna.encode(h, alabel=True).decode('ascii'),
-       decode=lambda h: idna.decode(h),
+       encode=lambda h: idna.encode(h, uts46=True).decode('ascii'),
+       decode=idna.decode,
    )
 
 The module never imports 'idna' itself; configure_idna() is the sole
@@ -174,7 +174,7 @@ def configure_idna(
             if host is None or mutable_url._is_ip_literal(host):
                 return host
             try:
-                return idna.encode(host, alabel=True).decode('ascii')
+                return idna.encode(host, uts46=True).decode('ascii')
             except idna.core.InvalidCodepoint:
                 return host  # or raise, depending on your policy
 
