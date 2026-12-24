@@ -255,6 +255,51 @@ class TestHostnameIDNA2003:
         assert u.host == ip_literal
         assert u.hostname == ip_literal
 
+    @pytest.mark.parametrize("field", ["host", "hostname"])
+    @pytest.mark.parametrize("raw, stored", [
+        ("::1",               "[::1]"),
+        ("2001:db8::1",       "[2001:db8::1]"),
+        ("::ffff:192.0.2.1",  "[::ffff:192.0.2.1]"),
+        ("fe80::1%eth0",      "[fe80::1%eth0]"),
+        # already bracketed: must not be wrapped twice
+        ("[::1]",             "[::1]"),
+    ])
+    def test_raw_ipv6_is_bracketed_on_assignment(self, field, raw, stored):
+        assigned = MutableURL("https://placeholder.example:8080/x")
+        setattr(assigned, field, raw)
+        built = MutableURL.from_parts(scheme="https", port=8080, path="/x", **{field: raw})
+
+        for u in (assigned, built):
+            assert u.host == stored
+            assert u.hostname == stored
+            assert str(u) == f"https://{stored}:8080/x"
+            assert MutableURL(str(u)) == u
+
+    @pytest.mark.parametrize("field", ["host", "hostname"])
+    @pytest.mark.parametrize("not_ipv6", ["example.com:80", "192.0.2.1:80", "::g", "a:b"])
+    def test_only_valid_ipv6_is_bracketed(self, field, not_ipv6):
+        u = MutableURL("https://placeholder.example/")
+        setattr(u, field, not_ipv6)
+        assert u.host == not_ipv6
+
+    @pytest.mark.parametrize("wide_host", [
+        "\uff11\uff19\uff12.0.2.1",                            # fullwidth 192
+        "\uff11\uff19\uff12.\uff10.\uff12.\uff11",             # all fullwidth
+    ])
+    def test_non_ascii_digits_are_not_an_ip_literal(self, wide_host):
+        """Only ASCII digits make an IPv4 literal; others are for the codec to map."""
+        assert not mutable_url._is_ip_literal(wide_host)
+        assert MutableURL(f"https://{wide_host}/").host == "192.0.2.1"
+
+        u = MutableURL("https://placeholder.example/")
+        u.hostname = wide_host
+        assert u.host == "192.0.2.1"
+
+    def test_absurdly_long_numeric_label_is_not_an_ip_literal(self):
+        """int() refuses very long digit strings; that must not reach the caller."""
+        host = "1" * 5000 + ".0.2.1"
+        assert MutableURL(f"https://{host}/").hostname == host
+
     def test_hostname_set_unicode_roundtrips(self):
         u = MutableURL("https://placeholder.com/path?q=1")
         u.hostname = "münchen.de"
@@ -445,6 +490,10 @@ class TestConfigureIdna:
         u = MutableURL(url)
         assert u.host == host
         assert u.hostname == hostname
+
+    def test_idna2008_maps_non_ascii_digits(self, idna2008_hooks):
+        u = MutableURL("https://\uff11\uff19\uff12.\uff10.\uff12.\uff11/")
+        assert u.host == "192.0.2.1"
 
     def test_idna2008_hostname_setter_maps_case(self, idna2008_hooks):
         u = MutableURL("https://example.com/")
