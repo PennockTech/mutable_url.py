@@ -1,20 +1,36 @@
 mutable_url.py
 ==============
 
-This repository holds the source for the `mutable_url` Python package.
+[![PyPI version](https://img.shields.io/pypi/v/mutable-url)](https://pypi.org/project/mutable-url/)
 
-This provides one utility class, `MutableURL`.
+This repository holds the source for the `mutable_url` Python package.  
+It is available from PyPI as `mutable-url`.
+
+This package provides one utility class, `MutableURL`.
 
 It also has one hook-point, `configure_idna`, to allow callers to opt into
 using correct modern DNS internationalised hostnames; the default is to use
 only the IDNA support in Python stdlib, which is out of date _but_ usually
 good enough.
 
+### Installation
+
+Add as a dependency to your project; you might want the `idna` extra too
+(see below); for example, using `uv` and `pyproject.toml` you might run:
+
+```sh
+uv add 'mutable-url[idna]'
+```
+
+### Basic Usage
+
+To use:
+
 ```python
 from mutable_url import MutableURL
 
 u = MutableURL('http://www.example.org/hum')
-u.scheme = https
+u.scheme = 'https'
 
 print(u)
 call_func_wanting_url(u.url)
@@ -50,6 +66,43 @@ There are multiple accessors for query parameters handling:
  * `query_params_list`: a list of `(key,value)` tuples.
 
 Fragments are supported.
+
+### IDNA
+
+This is about correct handling of non-ASCII hostnames in URLs.
+
+The `mutable_url` package carefully does not have any required dependencies.
+But Python provides only IDNA2003 support in the standard library.
+For full compliance with newer TLDs or strict conformance, it is necessary
+to use IDNA2008 instead.
+
+Support for this is provided via a hook to allow overriding the IDNA encoding
+and decoding; it was designed to support the `idna` package, but should be
+sufficient for any other encoding package and any future DNS updates to change
+the codec needed.
+
+You simply inject the IDNA handler you want.
+
+```python
+import idna
+import mutable_url
+from mutable_url import MutableURL
+
+mutable_url.configure_idna(
+   encode=lambda h: idna.encode(h, uts46=True).decode('ascii'),
+   decode=idna.decode,
+)
+
+u = MutableURL('https://straße.example/Haus42')
+print(u, u.host, u.hostname, sep='\n')
+```
+
+Under IDNA2003, both `u.host` and `u.hostname` become `strasse.example`.
+Under IDNA2008, `u.host` becomes `xn--strae-oqa.example` while `u.hostname` is `straße.example`.
+
+Modern browsers all use IDNA2008, so if you are working with internationalized
+hostnames at all, then you probably do want to inject the handling.
+
 
 ## AI Disclosures
 

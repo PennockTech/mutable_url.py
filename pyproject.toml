@@ -27,6 +27,9 @@ keywords = [
 requires-python = ">=3.10"
 dependencies = []
 
+[project.optional-dependencies]
+idna = ["idna>=3"]
+
 [project.urls]
 repository = "https://github.com/PennockTech/mutable_url.py"
 issues = "https://github.com/PennockTech/mutable_url.py/issues"
