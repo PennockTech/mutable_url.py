@@ -320,6 +320,48 @@ class TestHostnameIDNA2003:
         # stdlib IDNA2003 maps ß→ss; result is plain ASCII, no xn-- prefix
         assert u.host == "fass.de"
 
+    @pytest.mark.parametrize("field", ["host", "hostname"])
+    @pytest.mark.parametrize("name, stored", [
+        ("straße",             "strasse"),
+        ("münchen.de",         "xn--mnchen-3ya.de"),
+        ("xn--mnchen-3ya.de",  "xn--mnchen-3ya.de"),
+        ("foo%20bar",          "foo%20bar"),
+        ("a..b",               "a..b"),       # invalid in DNS, but already ASCII
+    ])
+    def test_every_route_stores_the_same_host(self, field, name, stored):
+        assigned = MutableURL("https://placeholder.example/p")
+        setattr(assigned, field, name)
+        built = MutableURL.from_parts(scheme="https", path="/p", **{field: name})
+        parsed = MutableURL(f"https://{name}/p")
+
+        for u in (assigned, built, parsed):
+            assert u.host == stored
+            assert str(u) == f"https://{stored}/p"
+
+    @pytest.mark.parametrize("bad_host", [
+        "a..ü",                # empty label
+        "ü" * 64,              # label too long
+        "ü." + "a" * 64,
+        "[ü]",                 # brackets are for IP addresses
+        "[::\uff11]",
+        "example.com\uff0fp",  # fullwidth solidus, maps to "/"
+        "\u2100.example",      # maps to "a/c.example"
+    ])
+    def test_unencodable_host_raises(self, bad_host):
+        for field in ("host", "hostname"):
+            u = MutableURL("https://example.com/p")
+            with pytest.raises(ValueError):
+                setattr(u, field, bad_host)
+            assert str(u) == "https://example.com/p"
+            with pytest.raises(ValueError):
+                MutableURL.from_parts(**{field: bad_host})
+        with pytest.raises(ValueError):
+            MutableURL(f"https://{bad_host}/")
+
+    def test_unencodable_host_error_names_the_host(self):
+        with pytest.raises(ValueError, match=r"'a\.\.ü'"):
+            MutableURL("https://a..ü/")
+
     def test_parse_unicode_host_encoded_at_parse_time(self):
         """A unicode host supplied in the URL string is encoded during parsing."""
         # urllib.parse.urlsplit does accept unicode input
@@ -585,19 +627,15 @@ class TestConfigureIdna:
             u.hostname = "☃.com"
         assert u.host == "example.com"
 
-    def test_emoji_domain_idna2008_fallback(self, idna2008_hooks):
-        """A hook can choose to fall back to the original instead of raising."""
-        def lenient(host):
-            try:
-                return idna2008_hooks.encode(host, uts46=True).decode('ascii')
-            except idna2008_hooks.IDNAError:
-                return host
-
-        mutable_url.configure_idna(encode=lenient, decode=idna2008_hooks.decode)
+    @pytest.mark.parametrize("result", ["☃.com", ""])
+    def test_encode_hook_must_return_ascii(self, result):
+        """A hook cannot decline to encode, because a host is always ASCII."""
+        mutable_url.configure_idna(
+            encode=lambda h: result, decode=mutable_url._default_decode_host)
         u = MutableURL("https://example.com/")
-        u.hostname = "☃.com"
-        assert u.host == "☃.com"
-        assert u.hostname == "☃.com"
+        with pytest.raises(ValueError, match="cannot be encoded"):
+            u.host = "☃.com"
+        assert u.host == "example.com"
 
     def test_emoji_domain_idna2003_encodes_snowman(self):
         """stdlib IDNA2003 is more permissive than IDNA2008: encodes the snowman."""

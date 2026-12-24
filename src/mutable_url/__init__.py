@@ -123,16 +123,15 @@ def _bracket_raw_ipv6(host: str | None) -> str | None:
 def _default_encode_host(host: str) -> str:
     """Encode a unicode hostname to ASCII-Compatible Encoding.
 
-    Encoding failures fall back to the original string so that otherwise
-    non-encodable hosts are not silently lost.
+    Raises ValueError if the hostname cannot be encoded.
 
     Uses IDNA2003 (Python stdlib 'idna' codec).  Replace via configure_idna()
     if you need IDNA2008.
     """
     try:
         return host.encode('idna').decode('ascii')
-    except UnicodeError:
-        return host                 # best-effort fallback
+    except UnicodeError as e:
+        raise ValueError(f'host {host!r} cannot be encoded for DNS: {e}') from e
 
 
 def _default_decode_host(host: str) -> str:
@@ -167,10 +166,21 @@ def _encode_host(host: str | None) -> str | None:
 
     None, the empty string, IP literals and pure-ASCII hostnames (which
     includes those already in ACE form) pass through unchanged.
+
+    Whatever the hook does, the result is ASCII: raises ValueError otherwise.
     """
-    if not host or host.isascii() or _is_ip_literal(host):
+    if not host or host.isascii():
         return host
-    return _idna_encode_hook(host)
+    if host.startswith('['):
+        raise ValueError(f'host {host!r} is not a valid IP literal')
+    encoded = _idna_encode_hook(host)
+    if not encoded or not encoded.isascii():
+        raise ValueError(f'host {host!r} cannot be encoded for DNS')
+    # Compatibility mappings can produce URL delimiters: U+2100 becomes "a/c".
+    # That would move the end of the host.  urlsplit() refuses these too.
+    if any(c in encoded and c not in host for c in '/?#@:'):
+        raise ValueError(f'host {host!r} contains URL delimiters once encoded')
+    return encoded
 
 
 def _decode_host(host: str | None) -> str | None:
@@ -218,9 +228,12 @@ def configure_idna(
         )
 
     An exception raised by a hook propagates to whoever is parsing the URL, or
-    using ``hostname``.  If you would rather keep the unconverted hostname, as
-    the default hooks do, then catch the exception in your hook and return the
-    hostname which you were given.
+    using ``host`` or ``hostname``.
+
+    A URL never holds a non-ASCII host, so an ``encode`` hook cannot decline by
+    returning the hostname which it was given: that raises ValueError.  A
+    ``decode`` hook can do so, as the default one does, to present the ACE form
+    of a hostname which it cannot decode.
 
     This function is the *only* place where an IDNA2008 dependency is wired
     in; the module itself never imports 'idna'.
@@ -324,6 +337,8 @@ class _URL:
     ``host`` stores the ASCII/punycode (ACE) form of the hostname so that
     ``__str__`` always produces a valid ASCII URL.  MutableURL's ``hostname``
     property handles unicode ↔ IDNA conversion for human-facing access.
+    Every route to setting a host comes through here, so this is where it is
+    encoded; ValueError is raised if that is not possible.
     A bare IPv6 address is stored wrapped in brackets.
     """
     __slots__ = ('scheme', 'auth', 'host', 'port', 'path', 'query', 'fragment')  # noqa: RUF023 -- the correct sort order here is the order they appear in a URL
@@ -332,7 +347,7 @@ class _URL:
                  path=None, query=None, fragment=None):
         self.scheme   = scheme   or None
         self.auth     = auth     or None
-        self.host     = _bracket_raw_ipv6(host) or None
+        self.host     = _bracket_raw_ipv6(_encode_host(host)) or None
         self.port     = int(port) if port is not None else None
         self.path     = path     or None
         self.query    = query    or None
@@ -390,17 +405,12 @@ def _parse_url(u: str) -> _URL:
         raw_userinfo, _ = p.netloc.rsplit('@', 1)
         auth = raw_userinfo or None
 
-    # Always store host in ASCII/punycode form so __str__ produces a valid URL
-    # even when the caller supplies a unicode (IDN) hostname.  Goes through the
-    # hook so any configure_idna() call is respected at parse time too.
-    #
     # Re-wrap IPv6 addresses in brackets: urlsplit strips them from
     # p.hostname (e.g. '[::1]' in the URL becomes '::1' in p.hostname),
     # but we need brackets for correct URL reconstruction via netloc.
-    host_str = p.hostname or None
-    if host_str and ':' in host_str:
-        host_str = f'[{host_str}]'
-    host = _encode_host(host_str)
+    host = p.hostname or None
+    if host and ':' in host:
+        host = f'[{host}]'
 
     return _URL(
         scheme   = p.scheme   or None,
@@ -441,14 +451,17 @@ class MutableURL:
         query_params_multi  dict[str, list[str|None]]  all values per key; read-only
 
     Relationship between ``host`` and ``hostname``:
-        ``host`` is the storage/wire-format field: ASCII/ACE only, suitable
-        for direct URL embedding.  ``hostname`` is the presentation-layer
-        counterpart: accepts and returns unicode, performs IDNA encode/decode
-        via the module-level hooks (IDNA2003 by default; see configure_idna()).
-        Setting ``hostname = "münchen.de"`` stores ``"xn--mnchen-3ya.de"`` in
-        ``host``; reading ``hostname`` on that URL returns ``"münchen.de"``.
-        Use ``host`` when you already have a correctly encoded ASCII hostname;
-        use ``hostname`` for everything human-facing.
+        These differ only when read.  ``host`` is the storage/wire-format
+        field: always ASCII/ACE, suitable for direct URL embedding.
+        ``hostname`` is the presentation-layer counterpart, decoded to unicode.
+        Assigning to either accepts unicode or ASCII, and performs any IDNA
+        encoding via the module-level hooks (IDNA2003 by default; see
+        configure_idna()).  Setting either to ``"münchen.de"`` stores
+        ``"xn--mnchen-3ya.de"``, which is what ``host`` then returns, while
+        ``hostname`` returns ``"münchen.de"``.
+        A non-ASCII name which cannot be encoded raises ValueError, whether
+        assigned or in a URL being parsed; a failed assignment leaves the URL
+        unchanged.  ASCII names are stored as given, without validation.
         Assigning a bare IPv6 address to either adds the brackets which a URL
         requires: ``"::1"`` is stored, and read back, as ``"[::1]"``.
 
@@ -490,11 +503,10 @@ class MutableURL:
         ValueError:
 
             host / hostname
-                ``host`` accepts a pre-encoded ASCII/ACE hostname (stored
-                as-is).  ``hostname`` accepts a unicode hostname and
-                IDNA-encodes it via the module-level hook (see
-                configure_idna()), exactly as the ``hostname`` setter does.
-                Either adds the brackets to a bare IPv6 address.
+                Two names for the same thing here, exactly as when assigning
+                to those properties: ASCII is stored as-is, unicode is
+                IDNA-encoded via the module-level hook (see configure_idna()),
+                and a bare IPv6 address gains brackets.
 
             auth / (username, password)
                 ``auth`` accepts a raw percent-encoded userinfo string such as
@@ -528,9 +540,7 @@ class MutableURL:
             )
 
         # -- resolve host -----------------------------------------------------
-        resolved_host = host
-        if hostname is not None:
-            resolved_host = _encode_host(hostname)
+        resolved_host = host if hostname is None else hostname
 
         # -- resolve auth -----------------------------------------------------
         resolved_auth = auth
@@ -604,7 +614,7 @@ class MutableURL:
     # plain-text assignment.
     auth   = property(lambda s: s._u.auth,
                       lambda s, v: s._setter_for('auth')(s, v))
-    # host: ASCII/ACE hostname; prefer hostname for unicode/IDN assignment.
+    # host: always ASCII/ACE when read; assignment IDNA-encodes unicode.
     host   = property(lambda s: s._u.host,
                       lambda s, v: s._setter_for('host')(s, v))
     port   = property(lambda s: s._u.port,
@@ -629,9 +639,10 @@ class MutableURL:
         """Set hostname from a unicode or ACE string; IDNA-encodes before storage.
 
         Encodes via the module-level encode hook; see configure_idna().
+        Raises ValueError if the hostname cannot be encoded.
         Assigning None clears the host entirely.
         """
-        self.host = _encode_host(value) if value is not None else None
+        self.host = value
 
     hostname = property(_get_hostname, _set_hostname)
 

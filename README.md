@@ -66,7 +66,11 @@ issued tokens provided as a password for an empty user).
 The hostname part has two forms, which differ only when IDNA
 internationalisation is in play:
  * `host`: the on-the-wire ASCII form (ACE), which is also what appears in the URL
- * `hostname`: the presentation-layer form, as UTF-8
+ * `hostname`: the presentation-layer form, as Unicode
+
+They differ only when read.  You can assign Unicode or ASCII to either one, and
+Unicode is encoded for you.  If it can't be encoded then you get a `ValueError`,
+as you do when parsing a URL with such a host.
 
 If the host is an IP address, then `host_ip` is that address as a string,
 without the square brackets which URLs put around IPv6; otherwise it is `None`.
@@ -116,7 +120,8 @@ assert u.hostname == 'straße.example'
 The hooks are only called for hostnames which need converting, so they do not
 need to handle IP addresses, plain ASCII hostnames, or URLs without a host.
 Exceptions from a hook propagate to your code: with the above, a hostname which
-is not valid in IDNA2008 will raise `idna.IDNAError`.
+is not valid in IDNA2008 will raise `idna.IDNAError` (which is a `ValueError`).
+The `encode` hook has to return ASCII; returning anything else is a `ValueError`.
 
 Under IDNA2003, both `u.host` and `u.hostname` become `strasse.example`.
 Under IDNA2008, `u.host` becomes `xn--strae-oqa.example` while `u.hostname` is `straße.example`.
