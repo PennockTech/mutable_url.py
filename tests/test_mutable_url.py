@@ -8,6 +8,8 @@
 # installed copy of the library instead of the version in-repo, unless you
 # invoke via 'uv' or equivalent tooling.
 
+import traceback
+
 import pytest
 
 import mutable_url
@@ -1255,6 +1257,26 @@ class TestRedaction:
         u = MutableURL("https://example.com/")
         assert repr(u) == "MutableURL('https://example.com/')"
         assert "auth=None" in repr(u._u)
+
+    @pytest.mark.parametrize("url, message", [
+        ("https://phil:s3cret@e\u2100.example/", "malformed host"),
+        ("https://phil:s3cret@[zz]/",            "malformed host"),
+        ("https://phil:[s3cret@example.com/",    "malformed host"),
+        ("https://phil:x[s3cret]/y@example.com/", "malformed host"),
+        # an unescaped "/" ends the authority, so the password looks like a port
+        ("https://phil:s3cret/x@example.com/",   "port"),
+        ("https://phil:s3cret@example.com:x/",   "port"),
+        ("https://phil:s3cret@example.com:65536/", "port"),
+    ])
+    def test_parse_errors_do_not_quote_credentials(self, url, message):
+        with pytest.raises(ValueError, match=message) as excinfo:
+            MutableURL(url)
+        err = excinfo.value
+        printed = "".join(traceback.format_exception(type(err), err, err.__traceback__))
+        assert "s3cret" not in printed
+        # urllib's error might have them, so is not printed, but is there to debug with.
+        assert err.__suppress_context__
+        assert isinstance(err.__context__, ValueError)
 
     @pytest.mark.parametrize("spec", ["-", "a", "p", "ua", "-u", "-au", "-a-p", "-ap", "-x", "h-a"])
     def test_format_unknown_redaction(self, spec):

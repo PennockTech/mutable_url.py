@@ -557,8 +557,25 @@ class _URL:
 
 
 def _parse_url(u: str) -> _URL:
-    """Parse a URL string into a _URL, preserving percent-encoding in auth."""
-    p = urllib.parse.urlsplit(u)
+    """Parse a URL string into a _URL, preserving percent-encoding in auth.
+
+    Raises ValueError if the URL is malformed.
+    """
+    # The errors from urllib.parse can quote the userinfo, or part of a password
+    # which has an unescaped "/" and so was taken to be the port.  Ours do not
+    # quote the URL.  "from None" keeps the original out of tracebacks, and so
+    # out of logs, but leaves it in __context__ for debugging.
+    try:
+        p = urllib.parse.urlsplit(u)
+    except ValueError:
+        raise ValueError(
+            'URL has a malformed host: either its square brackets do not hold an IP '
+            'address, or it has characters which can be mistaken for URL delimiters'
+        ) from None
+    try:
+        port = p.port       # int or None
+    except ValueError:
+        raise ValueError('URL has a port which is not a number from 0 to 65535') from None
 
     # Extract raw userinfo from netloc rather than using p.username / p.password:
     # the latter are *decoded* by urllib.parse, so reconstructing auth from them
@@ -580,7 +597,7 @@ def _parse_url(u: str) -> _URL:
         scheme   = p.scheme   or None,
         auth     = auth,
         host     = host,
-        port     = p.port,       # already int-or-None from urlsplit
+        port     = port,
         path     = p.path     or None,
         query    = p.query    or None,
         fragment = p.fragment or None,

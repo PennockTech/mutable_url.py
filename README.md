@@ -129,6 +129,9 @@ URL, such as in query parameters, are still shown.
 
 The `repr()` of a `MutableURL` always redacts the username and password, in the
 same way as `-a`, so evaluating it might not give you back the same URL.
+Errors from parsing a malformed URL don't quote the username or password either.
+If you need more detail to debug one, then the original error from Python's
+`urllib.parse` is in the `__context__` of the exception, and might quote them.
 
 There are multiple accessors for query parameters handling:
  * `query_params`: a simple `dict` view which assumes keys are not repeated
