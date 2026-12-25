@@ -87,6 +87,27 @@ assert not MutableURL('https://a..b/').is_valid_dns
 assert not MutableURL('https://192.0.2.1/').is_valid_dns
 ```
 
+To show a URL to people in their own language, use `.ustr()`, or the `u` type in
+a format specification.  To decode only the hostname, use
+`.ustr(host_only=True)` or `uh`.  Either type can follow the usual string
+formatting, such as a width.
+
+```python
+from mutable_url import MutableURL
+
+u = MutableURL('https://xn--bcher-kva.example/caf%C3%A9?q=a%26b')
+
+assert f'{u}' == 'https://xn--bcher-kva.example/caf%C3%A9?q=a%26b'
+assert f'{u:u}' == u.ustr() == 'https://bücher.example/café?q=a%26b'
+assert f'{u:uh}' == u.ustr(host_only=True) == 'https://bücher.example/caf%C3%A9?q=a%26b'
+assert f'{u:>40u}' == '     https://bücher.example/café?q=a%26b'
+```
+
+This is only for display; keep using `str()` to pass the URL to other software.
+Anything which might change the meaning or mislead the reader stays encoded:
+ASCII such as `%2F`, bytes which aren't UTF-8, whitespace, invisible characters,
+any username or password, and hostnames with characters resembling URL syntax.
+
 There are multiple accessors for query parameters handling:
  * `query_params`: a simple `dict` view which assumes keys are not repeated
  * `query_params_multi`: a dict where the value is a list of strings, one for
@@ -133,6 +154,8 @@ The hooks are only called for hostnames which need converting, so they do not
 need to handle IP addresses, plain ASCII hostnames, or URLs without a host.
 Exceptions from a hook propagate to your code: with the above, a hostname which
 is not valid in IDNA2008 will raise `idna.IDNAError` (which is a `ValueError`).
+The exception is `.ustr()`, which shows the ASCII form of a hostname if the
+`decode` hook raises a `ValueError`.
 The `encode` hook has to return ASCII; returning anything else is a `ValueError`.
 
 Under IDNA2003, both `u.host` and `u.hostname` become `strasse.example`.
@@ -152,6 +175,13 @@ handling URLs.
 Any time a hostname is transformed (IDNA) it can change identity in a manner
 which can interact poorly with hostname-based access control checks.  Think
 carefully about what you display and what you check.
+
+In particular, `.ustr()` and `.hostname` are for people to read, not for making
+security decisions.  Different hostnames can look the same in Unicode, such as
+when a Cyrillic letter stands in for a Latin one, and we do not detect that.
+Text in right-to-left scripts might also be displayed in a different order to
+that of the URL.  Where it matters which site this is, show or check `str()` or
+`.host`.
 
 If you decide to resolve to IPs, use the `.host` attribute as the DNS or IP
 address to map into a set of IP addresses, and ensure that this checked set

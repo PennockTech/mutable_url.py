@@ -1086,6 +1086,131 @@ class TestFromParts:
 
 
 # ---------------------------------------------------------------------------
+# Display: ustr() and format specs
+# ---------------------------------------------------------------------------
+
+class TestUstr:
+
+    BOOKS = "https://xn--bcher-kva.example/caf%C3%A9?q=a%26b"
+
+    @pytest.mark.parametrize("url, expected", [
+        (BOOKS, "https://bücher.example/café?q=a%26b"),
+        ("https://xn--bcher-kva.example:8080/", "https://bücher.example:8080/"),
+        ("https://e.example/%E6%97%A5%E6%9C%AC?%C3%A9=%C3%BC#%D0%96",
+         "https://e.example/日本?é=ü#Ж"),
+        ("/%C3%A9", "/é"),
+        ("mailto:%C3%A9@example.com", "mailto:é@example.com"),
+        ("", ""),
+        # already raw
+        ("https://e.example/café", "https://e.example/café"),
+        # e with a combining accent, and an accent on a decoded letter
+        ("/cafe%CC%81", "/cafe\u0301"),
+        ("/%D0%B8%CC%86", "/\u0438\u0306"),
+    ])
+    def test_decodes(self, url, expected):
+        assert MutableURL(url).ustr() == expected
+
+    @pytest.mark.parametrize("url", [
+        "https://example.com/a?b=c#d",
+        "https://[::1]:8080/",
+        "https://192.0.2.1/",
+        "/%2F%20%25C3%25A9%3F%0A",      # ASCII, including an escaped "%"
+        "/caf%E9",                      # Latin-1
+        "/%c3%28%ff",                   # invalid UTF-8, lowercase
+        "/%ED%A0%80",                   # surrogate
+        "/%C0%AF",                      # overlong "/"
+        "/100%",                        # stray "%"
+        "/%C2%A0%E3%80%80",             # no-break and ideographic spaces
+        "/%C2%85%E2%80%A8",             # C1 control, line separator
+        "/%E2%80%AE%E2%81%A6%D8%9C",    # text direction controls
+        "/a%E2%80%8Bb%C2%ADc",          # zero-width space, soft hyphen
+        "/%E3%85%A4%EF%B8%8F%E2%A0%80", # Hangul filler, variation selector, blank Braille
+        "/%EE%80%80",                   # private use
+        "/%CC%B8",                      # combining mark on a delimiter ...
+        "/a%20%CC%B8",                  # ... or on the last digit of an escape
+    ])
+    def test_unchanged(self, url):
+        assert MutableURL(url).ustr() == url
+
+    def test_mixed_valid_and_invalid_utf8(self):
+        assert MutableURL("/%c3%a9%e9%C3%A9").ustr() == "/é%e9é"
+
+    @pytest.mark.parametrize("host_only", [True, False])
+    @pytest.mark.parametrize("raw, escaped", [
+        ("\u202e", "%E2%80%AE"), (" ", "%20"), ("\x1b", "%1B"), ("\udc80", "%ED%B2%80"),
+    ])
+    def test_escapes_unsafe_raw_characters(self, raw, escaped, host_only):
+        u = MutableURL.from_parts(scheme="https", host="e.example", path=f"/a{raw}b")
+        assert u.ustr(host_only=host_only) == f"https://e.example/a{escaped}b"
+
+    def test_host_only(self):
+        assert (MutableURL(self.BOOKS).ustr(host_only=True)
+                == "https://bücher.example/caf%C3%A9?q=a%26b")
+
+    def test_host_only_is_keyword_only(self):
+        with pytest.raises(TypeError):
+            MutableURL(self.BOOKS).ustr(True)  # ty: ignore[too-many-positional-arguments]
+
+    def test_does_not_modify(self):
+        u = MutableURL(self.BOOKS)
+        u.ustr()
+        assert str(u) == self.BOOKS
+
+    @pytest.mark.parametrize("auth", ["example.com%E2%88%95@", "example.com\u2215@"])
+    def test_userinfo_stays_encoded(self, auth):
+        # U+2215 looks like "/", which would make example.com look like the host.
+        assert (MutableURL(f"https://{auth}evil.example/").ustr()
+                == "https://example.com%E2%88%95@evil.example/")
+
+    @pytest.mark.parametrize("label", [
+        "example\u2215login",           # division slash
+        "example\u2571login",           # box drawing
+        "example\u3002com",             # ideographic full stop
+        "a\ua789b",                     # modifier letter colon
+    ])
+    def test_host_resembling_url_syntax_stays_ace(self, label):
+        host = "xn--" + label.encode("punycode").decode() + ".example"
+        assert MutableURL(f"https://{host}/%C3%A9").ustr() == f"https://{host}/é"
+
+    @pytest.mark.parametrize("decoded", [
+        "", "évil.example/x", "é@evil.example", "é.evil.example", "é\u202e.example",
+        "é .example", "\u0301.example", "é%2F.example",
+    ])
+    def test_misleading_hook_output_not_shown(self, decoded):
+        mutable_url.configure_idna(encode=lambda h: h, decode=lambda h: decoded)
+        assert MutableURL("https://xn--9ca.example/").ustr() == "https://xn--9ca.example/"
+
+    def test_undecodable_host_shows_ace(self):
+        def refuse(host):
+            raise ValueError(host)
+        mutable_url.configure_idna(encode=refuse, decode=refuse)
+        assert MutableURL(self.BOOKS).ustr() == "https://xn--bcher-kva.example/café?q=a%26b"
+
+    @pytest.mark.parametrize("host", ["☃.example", "l·l.example", "例え・テスト.example"])
+    def test_host_symbols_and_needed_punctuation(self, host):
+        assert MutableURL(f"https://{host}/").ustr() == f"https://{host}/"
+
+    @pytest.mark.parametrize("spec, expected", [
+        ("",      BOOKS),
+        ("s",     BOOKS),
+        ("u",     "https://bücher.example/café?q=a%26b"),
+        ("uh",    "https://bücher.example/caf%C3%A9?q=a%26b"),
+        (">50",   "   " + BOOKS),
+        (">40u",  "     https://bücher.example/café?q=a%26b"),
+        ("*<42uh", "https://bücher.example/caf%C3%A9?q=a%26b**"),
+        ("u<40u", "https://bücher.example/café?q=a%26buuuuu"),
+        (".8u",   "https://"),
+    ])
+    def test_format(self, spec, expected):
+        assert format(MutableURL(self.BOOKS), spec) == expected
+
+    @pytest.mark.parametrize("spec", ["h", "d", "uu", "hu", "us", "su", "suh", "U", ">60x"])
+    def test_format_unknown_type(self, spec):
+        with pytest.raises(ValueError):
+            format(MutableURL(self.BOOKS), spec)
+
+
+# ---------------------------------------------------------------------------
 # __all__ and public surface
 # ---------------------------------------------------------------------------
 

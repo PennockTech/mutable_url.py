@@ -45,6 +45,7 @@ __credits__ = [
 import ipaddress
 import re
 import typing
+import unicodedata
 import urllib.parse
 from collections.abc import Mapping, Sequence
 
@@ -244,7 +245,8 @@ def configure_idna(
         )
 
     An exception raised by a hook propagates to whoever is parsing the URL, or
-    using ``host`` or ``hostname``.
+    using ``host`` or ``hostname``.  The exception to this is that
+    ``MutableURL.ustr()`` shows the ACE form if ``decode`` raises ValueError.
 
     A URL never holds a non-ASCII host, so an ``encode`` hook cannot decline by
     returning the hostname which it was given: that raises ValueError.  A
@@ -257,6 +259,113 @@ def configure_idna(
     global _idna_encode_hook, _idna_decode_hook
     _idna_encode_hook = encode
     _idna_decode_hook = decode
+
+
+# ---------------------------------------------------------------------------
+# Display helpers, for MutableURL.ustr()
+#
+# The aim is text which a person can read, in which nothing is hidden and the
+# URL's own delimiters are still the only things which look like them.
+# ---------------------------------------------------------------------------
+
+# A run of escapes for non-ASCII bytes, or one for an ASCII byte, or a character.
+_DISPLAY_TOKEN = re.compile(
+    r'(?P<high>(?:%[89A-Fa-f][0-9A-Fa-f])+)|(?P<low>%[0-7][0-9A-Fa-f])|(?P<char>.)',
+    re.DOTALL,
+)
+
+# Characters which str.isprintable() accepts but which show nothing: the rest of
+# Unicode's Default_Ignorable_Code_Point property, and the blank Braille pattern.
+_INVISIBLE = re.compile(
+    '[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180d\u180f\u2800\u3164'
+    '\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]'
+)
+
+# In a hostname, punctuation and mathematical symbols can pass for the end of
+# the host (U+2215 looks like "/"), so only these categories are shown ...
+_HOST_CATEGORIES = ('L', 'M', 'N', 'Sc', 'So')
+# ... plus the punctuation which IDNA2008 allows because languages need it ...
+_HOST_PUNCTUATION = '-_\u00b7\u0375\u05f3\u05f4\u0f0b\u30fb'
+# ... and without the box-drawing diagonal, a "symbol" which also looks like "/".
+_HOST_LOOKALIKES = '\u2571'
+
+# Every ASCII character which is visible.
+_ASCII_GRAPHIC = ''.join(map(chr, range(0x21, 0x7f)))
+
+
+def _display_text(text: str, *, decode: bool) -> str:
+    """Make one URL component presentable, without changing what it means.
+
+    If ``decode``, then percent-encoded UTF-8 is decoded where it is safe to
+    show.  Escapes of ASCII always stay, since decoding those can change the
+    meaning, as do those which are not UTF-8.
+
+    Characters which are not safe to show (whitespace, controls, invisible or
+    unassigned characters, and combining marks with nothing suitable to combine
+    with) stay escaped, and are escaped if they were not already.
+    """
+    out: list[str] = []
+    # Whether the last thing shown can carry a combining mark.  Without this, a
+    # mark could disguise a delimiter or be drawn on an escape's last digit.
+    can_combine = False
+
+    def show(char: str, escaped: str) -> None:
+        nonlocal can_combine
+        safe = (
+            char.isprintable()
+            and char != ' '
+            and not _INVISIBLE.match(char)
+            and (can_combine or not unicodedata.category(char).startswith('M'))
+        )
+        out.append(char if safe else escaped)
+        can_combine = safe and (char.isalnum() or not char.isascii())
+
+    for token in _DISPLAY_TOKEN.finditer(text):
+        raw = token[0]
+        if token['char']:
+            show(raw, urllib.parse.quote(raw, safe='', errors='surrogatepass'))
+        elif token['low'] or not decode:
+            out.append(raw)
+            can_combine = False
+        else:
+            # Bytes which are not UTF-8 become surrogates, which never print.
+            # Keep each escape as it was written, for those we do not decode.
+            pos = 0
+            octets = urllib.parse.unquote_to_bytes(raw)
+            for char in octets.decode('utf-8', 'surrogateescape'):
+                end = pos + 3 * len(char.encode('utf-8', 'surrogateescape'))
+                show(char, raw[pos:end])
+                pos = end
+    return ''.join(out)
+
+
+def _display_host(host: str) -> str:
+    """Decode a stored host for display, if the result is safe to show.
+
+    Otherwise this is the ACE form.  Unlike with ``hostname``, that includes when
+    the hook raises ValueError, because the ACE form is still worth showing.
+    """
+    try:
+        decoded = _decode_host(host) or host
+    except ValueError:
+        decoded = host
+    if decoded != host and not (
+        decoded.count('.') == host.count('.')
+        and all(map(_is_host_char, decoded.replace('.', '')))
+        and all(_display_text(label, decode=False) == label for label in decoded.split('.'))
+    ):
+        decoded = host
+    return _display_text(decoded, decode=False)
+
+
+def _is_host_char(char: str) -> bool:
+    """Return True if a decoded hostname can show this without being misleading."""
+    if char in _HOST_PUNCTUATION:
+        return True
+    if char.isascii():
+        return char.isalnum()
+    return (unicodedata.category(char).startswith(_HOST_CATEGORIES)
+            and char not in _HOST_LOOKALIKES)
 
 
 # ---------------------------------------------------------------------------
@@ -402,6 +511,21 @@ class _URL:
             fragment = self.fragment or '',
         ))
 
+    def ustr(self, *, host_only: bool) -> str:
+        """Human-readable form; see MutableURL.ustr()."""
+        shown = _URL()
+        for field in ('scheme', 'path', 'query', 'fragment'):
+            value = getattr(self, field)
+            decode = field != 'scheme' and not host_only
+            setattr(shown, field, value and _display_text(value, decode=decode))
+        # Text before the "@" can pass for the host, so show no Unicode there.
+        shown.auth = self.auth and urllib.parse.quote(
+            self.auth, safe=_ASCII_GRAPHIC, errors='surrogatepass')
+        # Set directly, because the constructor would encode this again.
+        shown.host = self.host and _display_host(self.host)
+        shown.port = self.port
+        return str(shown)
+
     def __repr__(self) -> str:
         return (f'_URL(scheme={self.scheme!r}, auth={self.auth!r}, '
                 f'host={self.host!r}, port={self.port!r}, path={self.path!r}, '
@@ -481,6 +605,12 @@ class MutableURL:
         not every URI names a DNS host; see ``is_valid_dns`` to check.
         Assigning a bare IPv6 address to either adds the brackets which a URL
         requires: ``"::1"`` is stored, and read back, as ``"[::1]"``.
+
+    String forms:
+        ``str(u)`` is the stored form, with an ASCII host, for use by software.
+        ``u.ustr()`` is a Unicode form, for display to people.  Format specs offer both:
+        ``f'{u}'`` for the first, and ``f'{u:u}'`` or, with only the host in
+        Unicode, ``f'{u:uh}'`` for the second.
 
     Relationship between ``auth``, ``username``, and ``password``:
         ``auth`` holds the raw percent-encoded userinfo string
@@ -619,6 +749,50 @@ class MutableURL:
 
     def __str__(self) -> str:
         return str(self._u)
+
+    def ustr(self, *, host_only: bool = False) -> str:
+        """The URL in Unicode, for display to people in their own language.
+
+        The hostname is decoded as for ``hostname``, and percent-encoded UTF-8
+        is decoded in the path, query and fragment.  With ``host_only``, only
+        the hostname is decoded:
+
+        >>> u = MutableURL('https://xn--bcher-kva.example/caf%C3%A9?q=a%26b')
+        >>> u.ustr()
+        'https://bücher.example/café?q=a%26b'
+        >>> u.ustr(host_only=True)
+        'https://bücher.example/caf%C3%A9?q=a%26b'
+
+        These stay encoded, or become so:
+
+        - ASCII, such as ``%2F`` or ``%20``, which might change the meaning
+        - bytes which are not UTF-8
+        - whitespace, and control, text-direction and invisible characters
+        - a username or password, which could otherwise resemble a hostname
+        - a hostname which can't be decoded, or which has characters that could
+          be mistaken for URL syntax
+
+        This is only for display.  Use ``str()`` for anything which will parse
+        the URL, and for security decisions: different hostnames can look the
+        same in Unicode.
+        """
+        return self._u.ustr(host_only=host_only)
+
+    def __format__(self, format_spec: str) -> str:
+        """Format as for ``str``, with two more types to select ``ustr()``.
+
+        ``u`` is ``ustr()`` and ``uh`` is ``ustr(host_only=True)``.  As with other
+        types they go last, so may follow a width: ``f'{url:>60u}'``.
+        """
+        if format_spec.endswith('uh'):
+            text, str_spec = self.ustr(host_only=True), format_spec[:-2]
+        elif format_spec.endswith('u'):
+            text, str_spec = self.ustr(), format_spec[:-1]
+        else:
+            return format(str(self), format_spec)
+        if str_spec.endswith('s'):      # str's own type; there can be only one
+            raise ValueError(f'Invalid format specifier {format_spec!r} for MutableURL')
+        return format(text, str_spec)
 
     def __repr__(self) -> str:
         return f"MutableURL('{self}')"
