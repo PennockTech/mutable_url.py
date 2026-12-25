@@ -127,6 +127,9 @@ Use `redact_auth` for logs, because access tokens are often sent as the username
 These options only cover the username and password: secrets anywhere else in the
 URL, such as in query parameters, are still shown.
 
+The `repr()` of a `MutableURL` always redacts the username and password, in the
+same way as `-a`, so evaluating it might not give you back the same URL.
+
 There are multiple accessors for query parameters handling:
  * `query_params`: a simple `dict` view which assumes keys are not repeated
  * `query_params_multi`: a dict where the value is a list of strings, one for

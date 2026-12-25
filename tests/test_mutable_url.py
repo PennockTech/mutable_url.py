@@ -1245,6 +1245,17 @@ class TestRedaction:
     def test_format(self, spec, expected):
         assert format(MutableURL(self.URL), spec) == expected
 
+    def test_repr_always_redacts(self):
+        u = MutableURL(self.URL)
+        assert repr(u) == "MutableURL('https://***@xn--bcher-kva.example/%C3%A9?password=q')"
+        assert "auth='***'" in repr(u._u)
+        assert "s3cret" not in repr(u._u)
+
+    def test_repr_without_auth(self):
+        u = MutableURL("https://example.com/")
+        assert repr(u) == "MutableURL('https://example.com/')"
+        assert "auth=None" in repr(u._u)
+
     @pytest.mark.parametrize("spec", ["-", "a", "p", "ua", "-u", "-au", "-a-p", "-ap", "-x", "h-a"])
     def test_format_unknown_redaction(self, spec):
         with pytest.raises(ValueError):

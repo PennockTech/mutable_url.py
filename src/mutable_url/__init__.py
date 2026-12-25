@@ -550,7 +550,8 @@ class _URL:
         return str(shown)
 
     def __repr__(self) -> str:
-        return (f'_URL(scheme={self.scheme!r}, auth={self.auth!r}, '
+        # Credentials must not reach logs and tracebacks by way of a repr.
+        return (f'_URL(scheme={self.scheme!r}, auth={_redact_userinfo(self.auth)!r}, '
                 f'host={self.host!r}, port={self.port!r}, path={self.path!r}, '
                 f'query={self.query!r}, fragment={self.fragment!r})')
 
@@ -857,7 +858,11 @@ class MutableURL:
         return format(text, str_spec)
 
     def __repr__(self) -> str:
-        return f"MutableURL('{self}')"
+        """For debugging.  Any username and password are always redacted.
+
+        Use ``str()`` for the exact URL.
+        """
+        return f"MutableURL('{self._u.redacted()}')"
 
     # -- mutable base fields (urllib3-style) ----------------------------------
 
