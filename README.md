@@ -108,6 +108,25 @@ Anything which might change the meaning or mislead the reader stays encoded:
 ASCII such as `%2F`, bytes which aren't UTF-8, whitespace, invisible characters,
 any username or password, and hostnames with characters resembling URL syntax.
 
+To keep credentials out of what you show, pass `redact_auth=True` to `.ustr()`,
+or put `-a` ("minus auth") at the end of the format specification.  That works
+without `u` too, for the plain `str()` form.  To hide only the password, use
+`redact_password=True` or `-p`.
+
+```python
+from mutable_url import MutableURL
+
+u = MutableURL('https://phil:s3cret@xn--bcher-kva.example/')
+
+assert f'{u:-a}' == 'https://***@xn--bcher-kva.example/'
+assert f'{u:u-a}' == u.ustr(redact_auth=True) == 'https://***@bücher.example/'
+assert f'{u:u-p}' == u.ustr(redact_password=True) == 'https://phil:***@bücher.example/'
+```
+
+Use `redact_auth` for logs, because access tokens are often sent as the username.
+These options only cover the username and password: secrets anywhere else in the
+URL, such as in query parameters, are still shown.
+
 There are multiple accessors for query parameters handling:
  * `query_params`: a simple `dict` view which assumes keys are not repeated
  * `query_params_multi`: a dict where the value is a list of strings, one for

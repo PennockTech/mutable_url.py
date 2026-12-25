@@ -1210,6 +1210,47 @@ class TestUstr:
             format(MutableURL(self.BOOKS), spec)
 
 
+class TestRedaction:
+
+    URL = "https://phil:s3cret@xn--bcher-kva.example/%C3%A9?password=q"
+
+    @pytest.mark.parametrize("auth, no_password, no_auth", [
+        ("phil:s3cret",   "phil:***@", "***@"),
+        ("phil:a:b",      "phil:***@", "***@"),
+        ("phil:",         "phil:***@", "***@"),
+        ("token",         "token@",    "***@"),
+        (":token",        ":***@",     "***@"),
+        ("a%3Ab:c",       "a%3Ab:***@", "***@"),
+        (None,            "",          ""),
+    ])
+    def test_redact(self, auth, no_password, no_auth):
+        u = MutableURL.from_parts(scheme="https", auth=auth, host="example.com")
+        original = str(u)
+        assert u.ustr(redact_password=True) == f"https://{no_password}example.com"
+        assert u.ustr(redact_auth=True) == f"https://{no_auth}example.com"
+        assert u.ustr(redact_auth=True, redact_password=True) == u.ustr(redact_auth=True)
+        assert str(u) == original
+
+    @pytest.mark.parametrize("spec, expected", [
+        ("-a",     "https://***@xn--bcher-kva.example/%C3%A9?password=q"),
+        ("-p",     "https://phil:***@xn--bcher-kva.example/%C3%A9?password=q"),
+        ("u-a",    "https://***@bücher.example/é?password=q"),
+        ("u-p",    "https://phil:***@bücher.example/é?password=q"),
+        ("uh-a",   "https://***@bücher.example/%C3%A9?password=q"),
+        ("uh-p",   "https://phil:***@bücher.example/%C3%A9?password=q"),
+        (">41u-a", "  https://***@bücher.example/é?password=q"),
+        ("-<41u-a", "https://***@bücher.example/é?password=q--"),
+        (".11-a",  "https://***"),
+    ])
+    def test_format(self, spec, expected):
+        assert format(MutableURL(self.URL), spec) == expected
+
+    @pytest.mark.parametrize("spec", ["-", "a", "p", "ua", "-u", "-au", "-a-p", "-ap", "-x", "h-a"])
+    def test_format_unknown_redaction(self, spec):
+        with pytest.raises(ValueError):
+            format(MutableURL(self.URL), spec)
+
+
 # ---------------------------------------------------------------------------
 # __all__ and public surface
 # ---------------------------------------------------------------------------

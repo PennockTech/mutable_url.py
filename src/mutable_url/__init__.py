@@ -88,6 +88,23 @@ def _decode_userinfo(raw: str) -> str:
     return urllib.parse.unquote(raw)
 
 
+# What is shown in place of redacted userinfo, whatever its length.
+_REDACTED = '***'
+
+
+def _redact_userinfo(raw: str | None, *, password_only: bool = False) -> str | None:
+    """Replace a raw userinfo component, or only its password, with stars.
+
+    Stars mean that something was there: absent components stay absent.
+    """
+    if not raw:
+        return raw
+    if not password_only:
+        return _REDACTED
+    username, colon, _ = raw.partition(':')
+    return f'{username}:{_REDACTED}' if colon else raw
+
+
 # ---------------------------------------------------------------------------
 # Hostname / IDNA helpers — default IDNA2003 (stdlib) implementations
 # ---------------------------------------------------------------------------
@@ -511,6 +528,12 @@ class _URL:
             fragment = self.fragment or '',
         ))
 
+    def redacted(self, *, password_only: bool = False) -> '_URL':
+        """A copy with stars in place of ``auth``, or of only its password."""
+        fields = {f: getattr(self, f) for f in self.__slots__}
+        fields['auth'] = _redact_userinfo(self.auth, password_only=password_only)
+        return _URL(**fields)
+
     def ustr(self, *, host_only: bool) -> str:
         """Human-readable form; see MutableURL.ustr()."""
         shown = _URL()
@@ -610,7 +633,8 @@ class MutableURL:
         ``str(u)`` is the stored form, with an ASCII host, for use by software.
         ``u.ustr()`` is a Unicode form, for display to people.  Format specs offer both:
         ``f'{u}'`` for the first, and ``f'{u:u}'`` or, with only the host in
-        Unicode, ``f'{u:uh}'`` for the second.
+        Unicode, ``f'{u:uh}'`` for the second.  Add ``-a`` to any of these to
+        redact ``auth``, as in ``f'{u:-a}'``, or ``-p`` for only the password.
 
     Relationship between ``auth``, ``username``, and ``password``:
         ``auth`` holds the raw percent-encoded userinfo string
@@ -619,6 +643,9 @@ class MutableURL:
         accept plain unicode, encode it for you, and splice only their half
         into ``auth`` without touching or re-encoding the other half.
     """
+
+    # str's own format spec, then our type, then what to redact.
+    _FORMAT_SPEC = re.compile(r'(.*?)(uh?)?(?:-([ap]))?', re.DOTALL)
 
     _FIELDS = ('scheme', 'auth', 'host', 'port', 'path', 'query', 'fragment')
 
@@ -750,7 +777,13 @@ class MutableURL:
     def __str__(self) -> str:
         return str(self._u)
 
-    def ustr(self, *, host_only: bool = False) -> str:
+    def ustr(
+        self,
+        *,
+        host_only: bool = False,
+        redact_auth: bool = False,
+        redact_password: bool = False,
+    ) -> str:
         """The URL in Unicode, for display to people in their own language.
 
         The hostname is decoded as for ``hostname``, and percent-encoded UTF-8
@@ -772,25 +805,54 @@ class MutableURL:
         - a hostname which can't be decoded, or which has characters that could
           be mistaken for URL syntax
 
+        ``redact_auth`` shows ``***`` in place of any username and password.
+        ``redact_password`` keeps the username, so is only suitable if that is
+        not itself a secret: access tokens are often sent as the username.
+        Prefer ``redact_auth`` for logs; it wins if both are given.
+
+        >>> u = MutableURL('https://phil:s3cret@example.com/')
+        >>> u.ustr(redact_auth=True)
+        'https://***@example.com/'
+        >>> u.ustr(redact_password=True)
+        'https://phil:***@example.com/'
+
+        Nothing else is redacted.  In particular, secrets in query parameters
+        are still shown.
+
         This is only for display.  Use ``str()`` for anything which will parse
         the URL, and for security decisions: different hostnames can look the
         same in Unicode.
         """
-        return self._u.ustr(host_only=host_only)
+        u = self._u
+        if redact_auth or redact_password:
+            u = u.redacted(password_only=not redact_auth)
+        return u.ustr(host_only=host_only)
 
     def __format__(self, format_spec: str) -> str:
         """Format as for ``str``, with two more types to select ``ustr()``.
 
         ``u`` is ``ustr()`` and ``uh`` is ``ustr(host_only=True)``.  As with other
         types they go last, so may follow a width: ``f'{url:>60u}'``.
+
+        After that, with or without a type, ``-a`` is "minus auth" and ``-p`` is
+        "minus password", as for the ``redact_auth`` and ``redact_password``
+        parameters of ``ustr()``: ``f'{url:u-a}'``, or ``f'{url:-a}'`` to redact
+        the ``str()`` form.
         """
-        if format_spec.endswith('uh'):
-            text, str_spec = self.ustr(host_only=True), format_spec[:-2]
-        elif format_spec.endswith('u'):
-            text, str_spec = self.ustr(), format_spec[:-1]
+        match = self._FORMAT_SPEC.fullmatch(format_spec)
+        assert match is not None        # every part is optional
+        str_spec, unicode_type, redact = match.groups()
+        if unicode_type:
+            text = self.ustr(
+                host_only=unicode_type == 'uh',
+                redact_auth=redact == 'a',
+                redact_password=redact == 'p',
+            )
+        elif redact:
+            text = str(self._u.redacted(password_only=redact == 'p'))
         else:
-            return format(str(self), format_spec)
-        if str_spec.endswith('s'):      # str's own type; there can be only one
+            text = str(self)
+        if unicode_type and str_spec.endswith('s'):     # there can be only one type
             raise ValueError(f'Invalid format specifier {format_spec!r} for MutableURL')
         return format(text, str_spec)
 
