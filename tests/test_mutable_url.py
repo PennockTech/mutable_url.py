@@ -8,6 +8,8 @@
 # installed copy of the library instead of the version in-repo, unless you
 # invoke via 'uv' or equivalent tooling.
 
+import copy
+import pickle
 import traceback
 
 import pytest
@@ -1282,6 +1284,102 @@ class TestRedaction:
     def test_format_unknown_redaction(self, spec):
         with pytest.raises(ValueError):
             format(MutableURL(self.URL), spec)
+
+
+class ApiURL(MutableURL):
+    REDACT_QUERY_PARAMS = frozenset({"token"})
+
+
+class TestRedactQueryParams:
+
+    @pytest.mark.parametrize("query, expected", [
+        ("token=abc&page=2",     "token=***&page=2"),
+        ("token=a&x=1&token=b",  "token=***&x=1&token=***"),
+        ("Token=a&%74oken=b",    "Token=***&%74oken=***"),
+        ("token=a=b;c",          "token=***"),
+        ("token=",               "token=***"),
+        ("token",                "token"),          # no value to hide
+        ("tokens=a&x=token",     "tokens=a&x=token"),
+        ("&&x=%2f+%2F&token=a&", "&&x=%2f+%2F&token=***&"),
+    ])
+    def test_redacted_query(self, query, expected):
+        u = ApiURL(f"https://e.example/?{query}")
+        assert f"{u:-a}" == f"{u:-p}" == f"https://e.example/?{expected}"
+        assert repr(u) == f"MutableURL('https://e.example/?{expected}')"
+        assert str(u) == f"{u}" == f"https://e.example/?{query}"
+
+    def test_ustr(self):
+        u = ApiURL("https://phil:s3cret@e.example/?%C3%A9=%C3%A9&token=%C3%A9")
+        assert u.ustr(redact_auth=True) == f"{u:u-a}" == "https://***@e.example/?é=é&token=***"
+        assert u.ustr(redact_password=True) == "https://phil:***@e.example/?é=é&token=***"
+        assert u.ustr() == "https://phil:s3cret@e.example/?é=é&token=é"
+
+    def test_none_by_default(self):
+        assert f"{MutableURL('/?token=a&password=b'):-a}" == "/?token=a&password=b"
+
+    def test_object_adds_to_class(self):
+        u = ApiURL("/?token=a&sig=b&KEY=c&page=2")
+        u.add_redacted_query_params("sig")
+        u.add_redacted_query_params("key", "absent")
+        u.add_redacted_query_params()
+        assert f"{u:-a}" == "/?token=***&sig=***&KEY=***&page=2"
+        assert f"{ApiURL('/?sig=b'):-a}" == "/?sig=b"
+
+    def test_names_are_decoded_form(self):
+        u = MutableURL("/?api+key=a&%C3%89t%C3%A9=b")
+        u.add_redacted_query_params("api key", "été")
+        assert f"{u:-a}" == "/?api+key=***&%C3%89t%C3%A9=***"
+
+    def test_survives_changes_to_url(self):
+        u = MutableURL.from_parts(path="/")
+        u.add_redacted_query_params("token")
+        u.query_params = {"token": "a", "page": "2"}
+        u.host = "e.example"
+        assert f"{u:-a}" == "//e.example/?token=***&page=2"
+
+    def test_does_not_affect_equality(self):
+        u = MutableURL("/?token=a")
+        u.add_redacted_query_params("token")
+        assert u == MutableURL("/?token=a")
+
+    @pytest.mark.parametrize("copier", [
+        copy.copy, copy.deepcopy, lambda u: pickle.loads(pickle.dumps(u)),
+    ])
+    def test_copies_are_independent(self, copier):
+        u = MutableURL("/?token=a&sig=b")
+        u.add_redacted_query_params("token")
+        other = copier(u)
+        other.add_redacted_query_params("sig")
+        assert f"{other:-a}" == "/?token=***&sig=***"
+        assert f"{u:-a}" == "/?token=***&sig=b"
+
+    def test_subclass_replaces_or_extends(self):
+        class Replaces(ApiURL):
+            REDACT_QUERY_PARAMS = frozenset({"sig"})
+
+        class Extends(ApiURL):
+            REDACT_QUERY_PARAMS = ApiURL.REDACT_QUERY_PARAMS | {"sig"}
+
+        assert f"{Replaces('/?token=a&sig=b'):-a}" == "/?token=a&sig=***"
+        assert f"{Extends('/?token=a&sig=b'):-a}" == "/?token=***&sig=***"
+
+    @pytest.mark.parametrize("names", ["token", b"token", ["token"], iter(["token"]), None, {1}])
+    def test_class_variable_must_be_a_set_of_str(self, names, monkeypatch):
+        with pytest.raises(TypeError, match="query parameter name"):
+            type("BadURL", (MutableURL,), {"REDACT_QUERY_PARAMS": names})
+        # Also if assigned later: better to fail than to show a secret.
+        monkeypatch.setattr(ApiURL, "REDACT_QUERY_PARAMS", names)
+        with pytest.raises(TypeError, match="query parameter name"):
+            repr(ApiURL("/?token=a"))
+
+    def test_added_names_must_be_str(self):
+        u = MutableURL("/?token=a&sig=b")
+        with pytest.raises(TypeError):
+            u.add_redacted_query_params("sig", 1)  # ty: ignore[invalid-argument-type]
+        assert f"{u:-a}" == "/?token=a&sig=b"
+
+    def test_internal_repr_hides_query(self):
+        assert "abc" not in repr(MutableURL("/?token=abc")._u)
 
 
 # ---------------------------------------------------------------------------

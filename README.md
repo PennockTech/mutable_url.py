@@ -124,11 +124,43 @@ assert f'{u:u-p}' == u.ustr(redact_password=True) == 'https://phil:***@bücher.e
 ```
 
 Use `redact_auth` for logs, because access tokens are often sent as the username.
-These options only cover the username and password: secrets anywhere else in the
-URL, such as in query parameters, are still shown.
 
-The `repr()` of a `MutableURL` always redacts the username and password, in the
-same way as `-a`, so evaluating it might not give you back the same URL.
+We can't know which query parameters are secret, so none are redacted unless you
+name them.  The best way is with a subclass, which you then use everywhere:
+
+```python
+from mutable_url import MutableURL
+
+class ApiURL(MutableURL):
+    REDACT_QUERY_PARAMS = frozenset({'access_token', 'client_secret'})
+
+u = ApiURL('https://phil:s3cret@api.example/v1?access_token=abc&page=2')
+
+assert f'{u:-a}' == 'https://***@api.example/v1?access_token=***&page=2'
+```
+
+This replaces any names from the parent class.  To extend those instead, use
+`REDACT_QUERY_PARAMS = ApiURL.REDACT_QUERY_PARAMS | {'sig'}`.
+
+For ad-hoc use, you can add names to one object.  Those are redacted as well as
+any from its class.
+
+```python
+u = MutableURL('https://api.example/v1?token=abc&page=2')
+u.add_redacted_query_params('token', 'sig')
+
+assert f'{u:-a}' == 'https://api.example/v1?token=***&page=2'
+assert str(u) == 'https://api.example/v1?token=abc&page=2'
+```
+
+Copying the object keeps those names, but `MutableURL(str(u))` is a new object
+without them, which is why we recommend the subclass.
+
+Names match in any case, and are redacted whenever the username or password is,
+so with `-p` too.  Secrets in the path or fragment are never redacted.
+
+The `repr()` of a `MutableURL` is always redacted in the same way as `-a`, so
+evaluating it might not give you back the same URL.
 Errors from parsing a malformed URL don't quote the username or password either.
 If you need more detail to debug one, then the original error from Python's
 `urllib.parse` is in the `__context__` of the exception, and might quote them.

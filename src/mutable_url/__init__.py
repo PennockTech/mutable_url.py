@@ -48,6 +48,7 @@ import typing
 import unicodedata
 import urllib.parse
 from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 
 QueryParamList  = list[tuple[str, str | None]]
 QueryParamDict  = dict[str, str | None]
@@ -464,6 +465,39 @@ def _encode_query_params(params: QueryParamListInput) -> str | None:
     return '&'.join(parts) or None
 
 
+def _query_param_names(names: object) -> frozenset[str]:
+    """Check a set of query parameter names, and return them ready to compare.
+
+    Raises TypeError for anything else.  A string would look like a collection of
+    one-letter names, and an iterator would be empty the second time, and either
+    would mean that we show a secret.
+    """
+    if not isinstance(names, AbstractSet):
+        raise TypeError(f'query parameter names must be a set, not {type(names).__name__}')
+    folded: set[str] = set()
+    for name in names:
+        if not isinstance(name, str):
+            raise TypeError(f'query parameter name must be a str, not {type(name).__name__}')
+        folded.add(name.casefold())
+    return frozenset(folded)
+
+
+def _redact_query(query: str | None, names: frozenset[str]) -> str | None:
+    """Replace the values of the named parameters in a raw query string with stars.
+
+    ``names`` are as returned by _query_param_names().  Everything else in the
+    query is left exactly as it is.
+    """
+    if not query or not names:
+        return query
+    parts = query.split('&')
+    for i, part in enumerate(parts):
+        raw_name, equals, _ = part.partition('=')
+        if equals and urllib.parse.unquote_plus(raw_name).casefold() in names:
+            parts[i] = f'{raw_name}={_REDACTED}'
+    return '&'.join(parts)
+
+
 # ---------------------------------------------------------------------------
 # Internal URL value object
 # ---------------------------------------------------------------------------
@@ -528,10 +562,20 @@ class _URL:
             fragment = self.fragment or '',
         ))
 
-    def redacted(self, *, password_only: bool = False) -> '_URL':
-        """A copy with stars in place of ``auth``, or of only its password."""
+    def redacted(
+        self,
+        *,
+        password_only: bool = False,
+        query_names: frozenset[str] = frozenset(),
+    ) -> '_URL':
+        """A copy with stars in place of secrets.
+
+        Those are ``auth``, or only its password, and the values of the named
+        query parameters; see _redact_query().
+        """
         fields = {f: getattr(self, f) for f in self.__slots__}
         fields['auth'] = _redact_userinfo(self.auth, password_only=password_only)
+        fields['query'] = _redact_query(self.query, query_names)
         return _URL(**fields)
 
     def ustr(self, *, host_only: bool) -> str:
@@ -550,10 +594,12 @@ class _URL:
         return str(shown)
 
     def __repr__(self) -> str:
-        # Credentials must not reach logs and tracebacks by way of a repr.
+        # Credentials must not reach logs and tracebacks by way of a repr.  Which
+        # query parameters are secret is not known here, so show none of them.
+        query = _REDACTED if self.query else None
         return (f'_URL(scheme={self.scheme!r}, auth={_redact_userinfo(self.auth)!r}, '
                 f'host={self.host!r}, port={self.port!r}, path={self.path!r}, '
-                f'query={self.query!r}, fragment={self.fragment!r})')
+                f'query={query!r}, fragment={self.fragment!r})')
 
 
 def _parse_url(u: str) -> _URL:
@@ -654,6 +700,13 @@ class MutableURL:
         Unicode, ``f'{u:uh}'`` for the second.  Add ``-a`` to any of these to
         redact ``auth``, as in ``f'{u:-a}'``, or ``-p`` for only the password.
 
+    Redacting query parameters:
+        Wherever ``auth`` or the password is redacted, which includes every
+        ``repr()``, so are the values of the query parameters which you name.
+        None are by default, since we can't know which are secret.  Name them
+        for all objects of a subclass with ``REDACT_QUERY_PARAMS``, or for one
+        object with ``add_redacted_query_params()``.  ``str()`` never redacts.
+
     Relationship between ``auth``, ``username``, and ``password``:
         ``auth`` holds the raw percent-encoded userinfo string
         (e.g. ``"user%40corp:s3cr%3At"``).  Assign to it directly when you
@@ -662,6 +715,14 @@ class MutableURL:
         into ``auth`` without touching or re-encoding the other half.
     """
 
+    #: Names of query parameters to redact, for subclasses to override.  This
+    #: replaces the parent's; to extend that, use ``Parent.REDACT_QUERY_PARAMS | {...}``.
+    REDACT_QUERY_PARAMS: typing.ClassVar[AbstractSet[str]] = frozenset()
+
+    # Those added to this object.  Immutable, so that copies do not share changes,
+    # and defaulted here since not every object is made by way of __init__.
+    _added_redactions: frozenset[str] = frozenset()
+
     # str's own format spec, then our type, then what to redact.
     _FORMAT_SPEC = re.compile(r'(.*?)(uh?)?(?:-([ap]))?', re.DOTALL)
 
@@ -669,6 +730,10 @@ class MutableURL:
 
     def __init__(self, u: str = ''):
         self._u = _parse_url(u)
+
+    def __init_subclass__(cls, **kwargs: typing.Any) -> None:
+        super().__init_subclass__(**kwargs)
+        _query_param_names(cls.REDACT_QUERY_PARAMS)     # find mistakes early
 
     @classmethod
     def from_parts(
@@ -834,8 +899,9 @@ class MutableURL:
         >>> u.ustr(redact_password=True)
         'https://phil:***@example.com/'
 
-        Nothing else is redacted.  In particular, secrets in query parameters
-        are still shown.
+        Either one also redacts the query parameters which have been named as
+        secret; see ``add_redacted_query_params()``.  Nothing else is redacted:
+        secrets in other query parameters, the path or the fragment are shown.
 
         This is only for display.  Use ``str()`` for anything which will parse
         the URL, and for security decisions: different hostnames can look the
@@ -843,7 +909,7 @@ class MutableURL:
         """
         u = self._u
         if redact_auth or redact_password:
-            u = u.redacted(password_only=not redact_auth)
+            u = self._redacted(password_only=not redact_auth)
         return u.ustr(host_only=host_only)
 
     def __format__(self, format_spec: str) -> str:
@@ -867,7 +933,7 @@ class MutableURL:
                 redact_password=redact == 'p',
             )
         elif redact:
-            text = str(self._u.redacted(password_only=redact == 'p'))
+            text = str(self._redacted(password_only=redact == 'p'))
         else:
             text = str(self)
         if unicode_type and str_spec.endswith('s'):     # there can be only one type
@@ -875,11 +941,38 @@ class MutableURL:
         return format(text, str_spec)
 
     def __repr__(self) -> str:
-        """For debugging.  Any username and password are always redacted.
+        """For debugging.  Always redacted, as for ``f'{url:-a}'``.
 
         Use ``str()`` for the exact URL.
         """
-        return f"MutableURL('{self._u.redacted()}')"
+        return f"MutableURL('{self._redacted()}')"
+
+    def add_redacted_query_params(self, *names: str) -> None:
+        """Name query parameters of this object whose values are secret.
+
+        They are then redacted by ``repr()``, and wherever ``auth`` or the
+        password is.  This only affects how the URL is shown: the URL itself, and
+        so ``str()`` and ``==``, do not change.
+
+        >>> u = MutableURL('https://api.example/v1?token=abc&page=2')
+        >>> u.add_redacted_query_params('token', 'sig')
+        >>> f'{u:-a}'
+        'https://api.example/v1?token=***&page=2'
+
+        Names are as in ``query_params``, so not percent-encoded, but match
+        whatever their case.  They need not be in the URL yet.  They add to any
+        already named, here or by the class, and can't be removed.
+
+        A copy of this object keeps the names, but a new object made from
+        ``str(u)`` does not.  If you use the same names throughout your code, then
+        it is safer to set ``REDACT_QUERY_PARAMS`` in a subclass.
+        """
+        self._added_redactions |= _query_param_names(frozenset(names))
+
+    def _redacted(self, *, password_only: bool = False) -> _URL:
+        """The URL with stars in place of everything which should be redacted."""
+        names = _query_param_names(self.REDACT_QUERY_PARAMS) | self._added_redactions
+        return self._u.redacted(password_only=password_only, query_names=names)
 
     # -- mutable base fields (urllib3-style) ----------------------------------
 
