@@ -13,7 +13,11 @@ using correct modern DNS internationalised hostnames; the default is to use
 only the IDNA support in Python stdlib, which is out of date _but_ usually
 good enough.
 
-### Installation
+As well as making URL objects mutable, `MutableURL` includes handling for
+Unicode and for redacting sensitive fields.
+
+
+## Installation
 
 Add as a dependency to your project; you might want the `idna` extra too
 (see below); for example, using `uv` and `pyproject.toml` you might run:
@@ -22,7 +26,8 @@ Add as a dependency to your project; you might want the `idna` extra too
 uv add 'mutable-url[idna]'
 ```
 
-### Basic Usage
+
+## Basic Usage
 
 To use:
 
@@ -30,6 +35,8 @@ To use:
 # sybil test setup
 def call_func_wanting_url(urlstr: str) -> None:
     assert isinstance(urlstr, str)
+def call_func_wanting_ftp_url(urlstr: str) -> None:
+    assert isinstance(urlstr, str) and urlstr.startswith('ftp:')
 -->
 
 ```python
@@ -41,6 +48,8 @@ u.scheme = 'https'
 print(u)
 assert str(u) == 'https://www.example.org/hum'
 call_func_wanting_url(u.url)
+u.scheme = 'ftp'
+call_func_wanting_ftp_url(u.url)
 
 u2 = MutableURL.from_parts(scheme='https', host='www.example.com',
                            query_params={'foo': 'bar', 'baz': '3'})
@@ -61,7 +70,27 @@ complexity.
 The Authority section is supported, including further virtualized accessors to
 allow individual access to `username` and `password` fields.  Either one can
 be empty, to support auth schemes which only use one or the other (such as
-issued tokens provided as a password for an empty user).
+issued tokens provided as a password for an empty user).  They are redacted in
+`repr()`, but shown in `str()` and `.url`; there are redaction options,
+described below.
+
+Hostnames (`host` and `hostname`) will be discussed below.
+
+If the host is an IP address, then `host_ip` is that address as a string,
+without the square brackets which URLs put around IPv6; otherwise it is `None`.
+
+There are multiple accessors for query parameters handling:
+ * `query_params`: a simple `dict` view which assumes keys are not repeated
+ * `query_params_multi`: a dict where the value is a list of strings, one for
+   each instance
+ * `query_params_list`: a list of `(key,value)` tuples.
+
+Fragments are supported.
+
+
+## Unicode and Internationalisation
+
+### Hostnames
 
 The hostname part has two forms, which differ only when IDNA
 internationalisation is in play:
@@ -71,9 +100,6 @@ internationalisation is in play:
 They differ only when read.  You can assign Unicode or ASCII to either one, and
 Unicode is encoded for you.  If it can't be encoded then you get a `ValueError`,
 as you do when parsing a URL with such a host.
-
-If the host is an IP address, then `host_ip` is that address as a string,
-without the square brackets which URLs put around IPv6; otherwise it is `None`.
 
 ASCII hosts are stored as given, because not every URI refers to a host in DNS.
 Use `is_valid_dns` to check whether the host is well-formed as a DNS name.  It's
@@ -86,6 +112,8 @@ assert MutableURL('https://_dmarc.example.com/').is_valid_dns
 assert not MutableURL('https://a..b/').is_valid_dns
 assert not MutableURL('https://192.0.2.1/').is_valid_dns
 ```
+
+### Displaying URLs
 
 To show a URL to people in their own language, use `.ustr()`, or the `u` type in
 a format specification.  To decode only the hostname, use
@@ -107,6 +135,78 @@ This is only for display; keep using `str()` to pass the URL to other software.
 Anything which might change the meaning or mislead the reader stays encoded:
 ASCII such as `%2F`, bytes which aren't UTF-8, whitespace, invisible characters,
 any username or password, and hostnames with characters resembling URL syntax.
+
+### IDNA
+
+This is about correct handling of non-ASCII hostnames in URLs.
+
+The `mutable_url` package carefully does not have any required dependencies.
+But Python provides only IDNA2003 support in the standard library.
+For full compliance with newer TLDs or strict conformance, it is necessary
+to use IDNA2008 instead.
+
+Support for this is provided via a hook to allow overriding the IDNA encoding
+and decoding; it was designed to support the `idna` package, but should be
+sufficient for any other encoding package and any future DNS updates to change
+the codec needed.
+
+The packaging provides an optional extra dependency of `idna`; using a
+dependency specifier of `mutable-url[idna]` will install IDNA packages, using
+whichever implementation of an IDNA library we think is currently good for
+current DNS specifications.  This does NOT wire up the use of that dependency.
+We do not automatically change behavior in subtle hard-to-debug ways based on
+presence or absence of the package.
+
+To use the full IDNA support, you simply inject the IDNA handler you want.
+
+```python
+import idna
+import mutable_url
+from mutable_url import MutableURL
+
+mutable_url.configure_idna(
+   encode=lambda h: idna.encode(h, uts46=True).decode('ascii'),
+   decode=idna.decode,
+)
+
+u = MutableURL('https://straße.example/Haus42')
+print(u, u.host, u.hostname, sep='\n')
+
+assert str(u) == 'https://xn--strae-oqa.example/Haus42'
+assert u.host == 'xn--strae-oqa.example'
+assert u.hostname == 'straße.example'
+```
+
+The hooks are only called for hostnames which need converting, so they do not
+need to handle IP addresses, plain ASCII hostnames, or URLs without a host.
+Exceptions from a hook propagate to your code: with the above, a hostname which
+is not valid in IDNA2008 will raise `idna.IDNAError` (which is a `ValueError`).
+The exception is `.ustr()`, which shows the ASCII form of a hostname if the
+`decode` hook raises a `ValueError`.
+The `encode` hook has to return ASCII; returning anything else is a `ValueError`.
+
+Under IDNA2003, both `u.host` and `u.hostname` become `strasse.example`.
+Under IDNA2008, `u.host` becomes `xn--strae-oqa.example` while `u.hostname` is `straße.example`.
+
+Modern browsers don't quite use either of these; they have a baseline of
+[Unicode Technical Standard (UTS) #46](https://unicode.org/reports/tr46/).
+UTS #46, speaking very loosely, follows IDNA2008 but accepts some extras, and
+browsers then have their own rules beyond that.
+
+The `idna` package provides UTS #46 mapping.
+I'm not aware of libraries which track what each browser does and where they
+might diverge.
+
+If you work with internationalised hostnames at all, you probably do want
+to inject a handler.  The example above is probably good enough for most
+use-cases.
+We're open to making changes if needed to better support different URL
+profiles, such as browser-compatible handling.
+We're not open to becoming responsible for staying up-to-date on browser
+vagaries.
+
+
+## Credential Redaction
 
 To keep credentials out of what you show, pass `redact_auth=True` to `.ustr()`,
 or put `-a` ("minus auth") at the end of the format specification.  That works
@@ -165,61 +265,14 @@ Errors from parsing a malformed URL don't quote the username or password either.
 If you need more detail to debug one, then the original error from Python's
 `urllib.parse` is in the `__context__` of the exception, and might quote them.
 
-There are multiple accessors for query parameters handling:
- * `query_params`: a simple `dict` view which assumes keys are not repeated
- * `query_params_multi`: a dict where the value is a list of strings, one for
-   each instance
- * `query_params_list`: a list of `(key,value)` tuples.
+Only `repr(u)` and the options above redact.
+`str(u)`, `u.url`, `repr(u.url)`, `f'{u}'` and logging with `%s` all show
+the full URL, secrets included.
+This is fundamental to "the string form is the full URL".
 
-Fragments are supported.
-
-### IDNA
-
-This is about correct handling of non-ASCII hostnames in URLs.
-
-The `mutable_url` package carefully does not have any required dependencies.
-But Python provides only IDNA2003 support in the standard library.
-For full compliance with newer TLDs or strict conformance, it is necessary
-to use IDNA2008 instead.
-
-Support for this is provided via a hook to allow overriding the IDNA encoding
-and decoding; it was designed to support the `idna` package, but should be
-sufficient for any other encoding package and any future DNS updates to change
-the codec needed.
-
-You simply inject the IDNA handler you want.
-
-```python
-import idna
-import mutable_url
-from mutable_url import MutableURL
-
-mutable_url.configure_idna(
-   encode=lambda h: idna.encode(h, uts46=True).decode('ascii'),
-   decode=idna.decode,
-)
-
-u = MutableURL('https://straße.example/Haus42')
-print(u, u.host, u.hostname, sep='\n')
-
-assert str(u) == 'https://xn--strae-oqa.example/Haus42'
-assert u.host == 'xn--strae-oqa.example'
-assert u.hostname == 'straße.example'
-```
-
-The hooks are only called for hostnames which need converting, so they do not
-need to handle IP addresses, plain ASCII hostnames, or URLs without a host.
-Exceptions from a hook propagate to your code: with the above, a hostname which
-is not valid in IDNA2008 will raise `idna.IDNAError` (which is a `ValueError`).
-The exception is `.ustr()`, which shows the ASCII form of a hostname if the
-`decode` hook raises a `ValueError`.
-The `encode` hook has to return ASCII; returning anything else is a `ValueError`.
-
-Under IDNA2003, both `u.host` and `u.hostname` become `strasse.example`.
-Under IDNA2008, `u.host` becomes `xn--strae-oqa.example` while `u.hostname` is `straße.example`.
-
-Modern browsers all use IDNA2008, so if you are working with internationalized
-hostnames at all, then you probably do want to inject the handling.
+We offer facilities to help make safe handling possible, but our primary goal
+is URL manipulation.  We will not seal "the real URL" away inside a box which
+needs an incantation to open.
 
 
 ## Security
@@ -277,3 +330,5 @@ iterations as aspects were refined.  The goal was to move to only depending
 upon the Python stdlib, to add more accessors (for compatibility with API
 expectations of _both_ `urllib` _and_ `urllib3`), and to add tests.  Along the
 way, we also collected IDNA support, while keeping the default as stdlib-only.
+
+Ongoing maintenance heavily uses AI tools (primarily Claude).
