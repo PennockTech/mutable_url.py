@@ -715,9 +715,11 @@ class MutableURL:
         into ``auth`` without touching or re-encoding the other half.
     """
 
-    #: Names of query parameters to redact, for subclasses to override.  This
-    #: replaces the parent's; to extend that, use ``Parent.REDACT_QUERY_PARAMS | {...}``.
     REDACT_QUERY_PARAMS: typing.ClassVar[AbstractSet[str]] = frozenset()
+    """Names of query parameters to redact, for subclasses to override.
+
+    This replaces the parent's; to extend that, use ``Parent.REDACT_QUERY_PARAMS | {...}``.
+    """
 
     # Those added to this object.  Immutable, so that copies do not share changes,
     # and defaulted here since not every object is made by way of __init__.
@@ -977,22 +979,26 @@ class MutableURL:
     # -- mutable base fields (urllib3-style) ----------------------------------
 
     scheme = property(lambda s: s._u.scheme,
-                      lambda s, v: s._setter_for('scheme')(s, v))
-    # auth: raw percent-encoded userinfo string; prefer username/password for
-    # plain-text assignment.
+                      lambda s, v: s._setter_for('scheme')(s, v),
+                      doc="The scheme, such as ``https``, or None.")
     auth   = property(lambda s: s._u.auth,
-                      lambda s, v: s._setter_for('auth')(s, v))
-    # host: always ASCII/ACE when read; assignment IDNA-encodes unicode.
+                      lambda s, v: s._setter_for('auth')(s, v),
+                      doc="The raw percent-encoded ``username:password``, or None.")
     host   = property(lambda s: s._u.host,
-                      lambda s, v: s._setter_for('host')(s, v))
+                      lambda s, v: s._setter_for('host')(s, v),
+                      doc="The host in ASCII, or None; IDNA-encodes any Unicode you assign.")
     port   = property(lambda s: s._u.port,
-                      lambda s, v: s._setter_for('port')(s, v))
+                      lambda s, v: s._setter_for('port')(s, v),
+                      doc="The port as an int, or None if the URL does not give one.")
     path   = property(lambda s: s._u.path,
-                      lambda s, v: s._setter_for('path')(s, v))
+                      lambda s, v: s._setter_for('path')(s, v),
+                      doc="The raw path, with any percent-encoding, or None.")
     query  = property(lambda s: s._u.query,
-                      lambda s, v: s._setter_for('query')(s, v))
+                      lambda s, v: s._setter_for('query')(s, v),
+                      doc="The raw query string, without the ``?``, or None.")
     fragment = property(lambda s: s._u.fragment,
-                        lambda s, v: s._setter_for('fragment')(s, v))
+                        lambda s, v: s._setter_for('fragment')(s, v),
+                        doc="The raw fragment, without the ``#``, or None.")
 
     # -- mutable derived fields (urllib.parse-style) --------------------------
 
@@ -1017,6 +1023,9 @@ class MutableURL:
     @property
     def host_ip(self) -> str | None:
         """The IP address in ``host``, without IPv6 brackets, or None if not an IP.
+
+        This is not a DNS lookup; it detects whether the host field in the URL
+        is an IP address as given.
 
         The address is not normalized: one address can be written in several
         ways, so normalize before comparing it or using it as a lookup key, for
@@ -1180,9 +1189,34 @@ class MutableURL:
 
     # -- read-only computed fields (both conventions) -------------------------
 
-    netloc      = property(lambda s: s._u.netloc)
-    request_uri = property(lambda s: s._u.request_uri)
-    url         = property(lambda s: s._u.url)
+    @property
+    def netloc(self) -> str | None:
+        """The authority component, ``[userinfo@]host[:port]`` (RFC 3986 section 3.2).
+
+        Named ``netloc`` to match urllib.parse; the name comes from RFC 1808.
+        Unlike urllib3's ``netloc``, this includes any userinfo, so it can
+        contain credentials.
+        """
+        return self._u.netloc
+
+    @property
+    def request_uri(self) -> str:
+        """The path and query, as sent in an HTTP request line.
+
+        This is the origin-form of the request target (RFC 9112 section 3.2.1).
+        An empty path becomes ``/``, and the fragment is never included.
+        Named ``request_uri`` to match urllib3; the name comes from RFC 2616.
+        """
+        return self._u.request_uri
+
+    @property
+    def url(self) -> str:
+        """The entire URL, unredacted; the same as ``str(self)``.
+
+        This includes any credentials.  For logs, use ``ustr(redact_auth=True)``
+        or the ``-a`` format spec instead.
+        """
+        return self._u.url
 
 
 # vim: set sw=4 et :
