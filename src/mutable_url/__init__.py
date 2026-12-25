@@ -65,6 +65,25 @@ def export(f):
     return f
 
 
+# The version is set only in pyproject.toml; installing records it in the package
+# metadata.  We look it up on demand, to keep importlib.metadata out of our import time.
+__version__: str
+
+# Hidden from type checkers, which would otherwise accept any misspelt attribute
+# of this module as being a str.
+if not typing.TYPE_CHECKING:
+    def __getattr__(name: str) -> str:
+        if name == '__version__':
+            import importlib.metadata
+            return importlib.metadata.version('mutable-url')
+        raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
+
+
+def __dir__() -> list[str]:
+    # For tab completion: __getattr__ alone does not make __version__ visible.
+    return sorted({*globals(), '__version__'})
+
+
 # ---------------------------------------------------------------------------
 # Userinfo (username / password) percent-encoding helpers
 # ---------------------------------------------------------------------------

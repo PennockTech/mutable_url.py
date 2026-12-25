@@ -9,6 +9,7 @@
 # invoke via 'uv' or equivalent tooling.
 
 import copy
+import importlib.metadata
 import pickle
 import traceback
 
@@ -1393,6 +1394,15 @@ class TestPublicSurface:
 
     def test_configure_idna_exported(self):
         assert "configure_idna" in mutable_url.__all__
+
+    def test_version_is_that_of_the_installed_package(self):
+        assert mutable_url.__version__ == importlib.metadata.version("mutable-url")
+
+    def test_dir_adds_version_to_the_usual_names(self):
+        assert set(dir(mutable_url)) == {*vars(mutable_url), "__version__"}
+
+    def test_unknown_module_attribute_still_raises(self):
+        assert not hasattr(mutable_url, "no_such_name")
 
 
 if __name__ == "__main__":
